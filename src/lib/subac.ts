@@ -27,17 +27,47 @@ const MARKS = /[ؐ-ًؚ-ٰٟۖ-ۭ࣓-ࣿـ]/g;
 // Alif in every form, including the wasla.
 const ALIF = /[اأإآٱٲٳٵ]/g;
 
+// A letter's marks: harakat, the dagger alif, maddah, Qur'anic signs.
+const MARK = "[\u064B-\u065F\u0670\u06D6-\u06ED]*";
+// ى or و carrying the dagger alif and followed by more of the word: the
+// Mushaf's way of writing a long "a" mid-word (ءَاتَىٰكَ, ٱلصَّلَوٰةَ), which
+// everyday spelling writes with an alif (آتاك, الصلاة). At the end of a word
+// (سَجَىٰ) everyday spelling keeps the ى.
+const LONG_A = new RegExp(`[ىو]\u0670(?=${MARK}[\u0621-\u064A])`, "g");
+const WAW_ALIF_END = /و\u0670/g;
+
+/**
+ * A final ى as it's said: a long "a", like an alif, which one spelling writes
+ * with ى and the other with ا (رَأَى / رَءَا, طغى / طَغَا, على / عَلَىٰ), so it
+ * goes; unless it is a "ya": after a kasra (فِى, ٱلَّذِى) or carrying a
+ * vowel of its own (بُنَىَّ).
+ */
+const FINAL_YA = /ى([\u064B-\u065F\u0670\u06D6-\u06ED]*)$/;
+function finalAlifMaqsura(word: string): string {
+  const m = word.match(FINAL_YA);
+  if (!m || m.index === undefined) return word;
+  const ownVowel = /[\u064B-\u064F\u0651]/.test(m[1]);
+  const afterKasra = /\u0650\u0651?$|\u0651\u0650$/.test(word.slice(0, m.index));
+  return ownVowel || afterKasra ? word : word.slice(0, m.index) + m[1];
+}
+
 /** A word's bare skeleton, the same for Uthmani and everyday spelling. */
 export function skeleton(word: string): string {
-  return word
-    .normalize("NFC")
-    .replace(MARKS, "")
-    .replace(ALIF, "")
-    .replace(/[ىئی]/g, "ي") // ى ئ ی → ي
-    .replace(/ؤ/g, "و") // ؤ → و
-    .replace(/ة/g, "ه") // ة → ه
-    .replace(/ء/g, "") // ء
-    .replace(/[^ء-ي]/g, ""); // anything else: digits, Latin, punctuation
+  return (
+    finalAlifMaqsura(word.normalize("NFC"))
+      .replace(LONG_A, "")
+      .replace(WAW_ALIF_END, "") // ٱلرِّبَوٰا۟ → الربا
+      .replace(/[يى]\u0655/g, "") // a ي carrying the hamza below: ٱمْرِيٕٖ → امرئ
+      .replace(MARKS, "")
+      .replace(ALIF, "")
+      .replace(/[ىی]/g, "ي") // ى ی → ي
+      // The hamza and whatever carries it: the Mushaf often sets it on a
+      // tatweel (شَيْـٔٗا, جَزَـٰٓؤُاْ) where everyday spelling gives it a seat
+      // (شيئا, جزاء).
+      .replace(/[ءئؤ]/g, "")
+      .replace(/ة/g, "ه") // ة → ه
+      .replace(/[^ء-ي]/g, "") // anything else: digits, Latin, punctuation
+  );
 }
 
 /** The words of an ayah as shown, each with its skeleton ("" for a mark that stands alone). */
@@ -62,15 +92,28 @@ function distance(a: string, b: string): number {
   return row[b.length];
 }
 
+// Letters said in nearly the same place, which a recogniser (or a child)
+// easily swaps: ص س ث, ذ ز ظ, ض د, ط ت, ق ك, ح ه, غ خ. Subac checks the
+// words, not makharij, so these count as the same letter.
+const ALIKE: Record<string, string> = { ص: "س", ث: "س", ذ: "ز", ظ: "ز", ض: "د", ط: "ت", ق: "ك", ح: "ه", غ: "خ" };
+const alike = (w: string) => w.replace(/[صثذظضطقحغ]/g, (c) => ALIKE[c]);
+
+/** Whether two skeletons are the same, letters said alike counted as one. */
+function sameExactly(a: string, b: string): boolean {
+  return !!a && !!b && alike(a) === alike(b);
+}
+
 /** Whether two skeletons are the same word, give or take a letter. */
 export function sameWord(a: string, b: string): boolean {
   if (!a || !b) return false;
   if (a === b) return true;
-  const longest = Math.max(a.length, b.length);
+  const [x, y] = [alike(a), alike(b)];
+  if (x === y) return true;
+  const longest = Math.max(x.length, y.length);
   // Short words must match exactly: one letter is the whole difference
   // between لم and لن.
   if (longest <= 3) return false;
-  return 1 - distance(a, b) / longest >= 0.7;
+  return 1 - distance(x, y) / longest >= 0.7;
 }
 
 export interface Check {
@@ -111,11 +154,14 @@ export function checkAyah(ayahText: string, heardText: string, opts: { strict?: 
         v = best[i - 1][j - 1] + 1;
         h = "one";
       }
-      if (j >= 2 && sameWord(exp[i - 1].bare, got[j - 2] + got[j - 1]) && best[i - 1][j - 2] + 1 > v) {
+      // One word heard as two, or two as one: only when they spell it
+      // exactly, or a long word heard could swallow a short one never said
+      // (فالمغيرات for فالمغيرات صبحا).
+      if (j >= 2 && sameExactly(exp[i - 1].bare, got[j - 2] + got[j - 1]) && best[i - 1][j - 2] + 1 > v) {
         v = best[i - 1][j - 2] + 1;
         h = "split";
       }
-      if (i >= 2 && sameWord(exp[i - 2].bare + exp[i - 1].bare, got[j - 1]) && best[i - 2][j - 1] + 2 > v) {
+      if (i >= 2 && sameExactly(exp[i - 2].bare + exp[i - 1].bare, got[j - 1]) && best[i - 2][j - 1] + 2 > v) {
         v = best[i - 2][j - 1] + 2;
         h = "joined";
       }
@@ -158,6 +204,20 @@ export function checkAyah(ayahText: string, heardText: string, opts: { strict?: 
     right: n > 0 && n - heard <= allowance && endHeard,
     offTrack: n > 0 && heard / n < 0.3,
   };
+}
+
+/**
+ * A check that only just failed, the way a mishearing fails: one or two
+ * words missed, not at the end. Worth asking the model to listen once more.
+ * Words missing from the end mean the student stopped early, and the audio
+ * doesn't have them, however closely it is listened to.
+ */
+export function nearMiss(c: Check): boolean {
+  if (c.right || c.offTrack) return false;
+  const states = c.words.filter((w) => w.state !== "mark").map((w) => w.state);
+  const missed = states.filter((s) => s === "missed").length;
+  if (missed === 0 || missed > 2) return false;
+  return states[states.length - 1] === "heard";
 }
 
 /** Who recites the nth ayah of a session (from 0): turns, starting with `first`. */

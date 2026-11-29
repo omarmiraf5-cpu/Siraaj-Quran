@@ -2487,6 +2487,8 @@ export const FR_PHRASES: Record<string, string | Plural> = {
   "The first time, it downloads about {mb} MB.": "La première fois, il télécharge environ {mb} Mo.",
   "Getting the Qur'an checker ready… {percent}%": "Préparation du vérificateur du Coran… {percent} %",
   "Checking your recitation…": "Vérification de ta récitation…",
+  "Listening to it once more…": "Je l'écoute encore une fois…",
+  "What I heard": "Ce que j'ai entendu",
   "The microphone didn't start. Tap it again.": "Le micro n'a pas démarré. Touche-le à nouveau.",
   "Surah": "Sourate",
   "{count} ayah|{count} ayahs": { one: "{count} verset", other: "{count} versets" },

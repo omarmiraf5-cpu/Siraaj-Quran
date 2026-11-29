@@ -15,6 +15,7 @@ import {
   ayahsBetween,
   checkAyah,
   missedWordPlaces,
+  nearMiss,
   opensWithBismillah,
   rangeOf,
   whoRecites,
@@ -134,6 +135,8 @@ const SILENCE_MS = 3000;
 /** How long after the qari stops the microphone opens by itself (longer on iPhone and iPad, whose sound settles slower). */
 const AUTO_LISTEN_MS = 600;
 const AUTO_LISTEN_WEBKIT_MS = 1200;
+/** With the Qur'an model the microphone is already open: listening starts almost at once, so a quick start isn't cut off. */
+const AUTO_LISTEN_MODEL_MS = 150;
 /** How long a wrong ayah stays on screen, its missed words in red, before the qari recites it. */
 const CORRECT_MS = 3000;
 
@@ -169,6 +172,10 @@ export function SubacPractice() {
   const [downloaded, setDownloaded] = useState<boolean | null>(null);
   /** How long the model took over the last ayah, shown small under the result. */
   const [checkedIn, setCheckedIn] = useState("");
+  /** What was heard, shown under a result that wasn't right. */
+  const [heardText, setHeardText] = useState("");
+  /** The model is listening to the ayah once more, after a near miss. */
+  const [secondLook, setSecondLook] = useState(false);
   /** The microphone's loudness while the student recites, for the meter (kept out of state: it changes 12 times a second). */
   const level = useRef(0);
   const mic = useRef<MicRecorder | null>(null);
@@ -385,6 +392,7 @@ export function SubacPractice() {
   /* ── The student's turn ── */
   const judge = (heard: string, strict = false) => {
     const c = checkAyah(textAt(place), heard, { strict });
+    setHeardText(heard);
     setCheck(c);
     setStep("checked");
     record(idx, (r) => ({
@@ -602,11 +610,30 @@ export function SubacPractice() {
         if (!t || !live.current) return; // Stopped, or "check myself".
         if (!t.spoke) return giveUp(tr("I didn't hear anything. Tap the microphone and recite again."), t.gotSound ? "only quiet" : "no sound from the microphone");
         setStep("checking");
+        setSecondLook(false);
         try {
-          const h = await quranVoice().hear(t.audio);
+          const voice = quranVoice();
+          const h = await voice.hear(t.audio);
           if (!live.current) return;
-          setCheckedIn(tr("Checked on this device in {secs} s", { secs: (h.ms / 1000).toFixed(1) }));
-          judge(h.text, true);
+          let text = h.text;
+          let ms = h.ms;
+          // Only just wrong, the way a mishearing is: listen once or twice
+          // more, a little differently, before saying so. A word the student
+          // didn't say isn't in the recording, so this doesn't let it through.
+          if (nearMiss(checkAyah(textAt(place), text, { strict: true }))) {
+            setSecondLook(true);
+            for (const temperature of [0.4, 0.7, 1.0]) {
+              const more = await voice.again(temperature);
+              if (!live.current) return;
+              ms += more.ms;
+              if (checkAyah(textAt(place), more.text, { strict: true }).right) {
+                text = more.text;
+                break;
+              }
+            }
+          }
+          setCheckedIn(tr("Checked on this device in {secs} s", { secs: (ms / 1000).toFixed(1) }));
+          judge(text, true);
         } catch (e) {
           if (!live.current) return;
           // The model couldn't run here: the device's own recognition from now on.
@@ -668,7 +695,7 @@ export function SubacPractice() {
   useEffect(() => {
     if (phase !== "running" || step !== "ready" || !autoListen.current) return;
     autoListen.current = false;
-    const wait = engineRef.current === "dictation" && webkitOnly() ? AUTO_LISTEN_WEBKIT_MS : AUTO_LISTEN_MS;
+    const wait = engineRef.current === "model" ? AUTO_LISTEN_MODEL_MS : webkitOnly() ? AUTO_LISTEN_WEBKIT_MS : AUTO_LISTEN_MS;
     const t = window.setTimeout(() => live.current && listen(), wait);
     return () => window.clearTimeout(t);
   }, [phase, step, idx]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1167,7 +1194,7 @@ export function SubacPractice() {
           <div className="flex items-center gap-3">
             <span className="w-10 h-10 rounded-full border-4 border-brand-navy/20 border-t-brand-navy animate-spin flex-shrink-0" aria-hidden />
             <div className="min-w-0">
-              <p className="page-title text-[18px]">{tr("Checking your recitation…")}</p>
+              <p className="page-title text-[18px]">{secondLook ? tr("Listening to it once more…") : tr("Checking your recitation…")}</p>
               {voiceState === "loading" && (
                 <p className="text-[12px] text-ink-muted tabular-nums">{tr("Getting the Qur'an checker ready… {percent}%", { percent: Math.round(voiceProgress * 100) })}</p>
               )}
@@ -1185,6 +1212,14 @@ export function SubacPractice() {
                   : tr("Some words were missing.")}
             </p>
             {checkedIn && <p className="text-[11px] text-ink-muted tabular-nums">{checkedIn}</p>}
+            {!check.right && heardText && (
+              <div>
+                <p className="text-[12px] text-ink-muted">{tr("What I heard")}</p>
+                <p className="font-arabic text-[17px] text-ink-muted leading-relaxed" dir="rtl" lang="ar">
+                  {heardText}
+                </p>
+              </div>
+            )}
             {!check.right && (
               <>
                 {missed.length > 0 ? (

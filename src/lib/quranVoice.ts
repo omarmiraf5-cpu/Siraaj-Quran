@@ -131,6 +131,19 @@ class QuranVoice {
     w.postMessage({ type: "load" });
   }
 
+  /** The last recording, listened to once more with a little chance in the decoding (`temperature`). */
+  again(temperature: number): Promise<Heard> {
+    if (this.state === "failed" || !this.worker)
+      return Promise.reject(
+        new Error(this.failure || `not loaded (${this.state})`)
+      );
+    const id = this.next++;
+    return new Promise<Heard>((resolve, reject) => {
+      this.waiting.set(id, { resolve, reject });
+      this.worker?.postMessage({ type: "again", id, temperature });
+    });
+  }
+
   /** What the model hears in 16 kHz mono audio. Waits for the model if it's still loading. */
   hear(audio: Float32Array): Promise<Heard> {
     if (this.state === "failed") return Promise.reject(new Error(this.failure));
@@ -298,7 +311,7 @@ export class MicRecorder {
             });
           // A little before the voice began and after it ended.
           const per = 4096 / rate;
-          const from = Math.max(0, firstVoice - Math.ceil(0.35 / per));
+          const from = Math.max(0, firstVoice - Math.ceil(0.5 / per));
           const to = Math.min(
             chunks.length,
             lastVoice + 1 + Math.ceil(0.6 / per)

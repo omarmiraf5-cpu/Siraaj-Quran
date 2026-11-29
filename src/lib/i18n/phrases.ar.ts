@@ -2487,6 +2487,8 @@ export const AR_PHRASES: Record<string, string | Plural> = {
   "The first time, it downloads about {mb} MB.": "في المرة الأولى، يُنزَّل نحو {mb} ميغابايت.",
   "Getting the Qur'an checker ready… {percent}%": "جارٍ تجهيز مدقق القرآن… {percent}٪",
   "Checking your recitation…": "جارٍ التحقق من تلاوتك…",
+  "Listening to it once more…": "أستمع إليها مرة أخرى…",
+  "What I heard": "ما سمعته",
   "The microphone didn't start. Tap it again.": "لم يعمل الميكروفون. اضغط عليه مرة أخرى.",
   "Surah": "السورة",
   "{count} ayah|{count} ayahs": { one: "آية واحدة", two: "آيتان", few: "{count} آيات", many: "{count} آية", other: "{count} آية" },

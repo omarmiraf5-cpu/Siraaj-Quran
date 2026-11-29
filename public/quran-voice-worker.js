@@ -19,6 +19,8 @@ env.useBrowserCache = true;
 if (self.crossOriginIsolated) env.backends.onnx.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 1);
 
 let loading = null;
+// The last ayah heard, kept for listening to it once more.
+let lastAudio = null;
 const files = new Map(); // file → [loaded, total]
 
 function load() {
@@ -57,11 +59,16 @@ onmessage = async ({ data }) => {
     load().catch(() => {});
     return;
   }
-  if (data.type === "hear") {
+  if (data.type === "hear" || data.type === "again") {
     try {
       const asr = await load();
       const started = performance.now();
-      const out = await asr(data.audio, { language: "arabic", task: "transcribe", chunk_length_s: 30, stride_length_s: 5 });
+      if (data.type === "hear") lastAudio = data.audio;
+      if (!lastAudio) throw new Error("nothing heard yet");
+      // "again": the same recording, decoded with a little chance in it, so
+      // a word it misheard the first time can come out differently.
+      const chance = data.type === "again" ? { do_sample: true, temperature: data.temperature, top_k: 30 } : {};
+      const out = await asr(lastAudio, { language: "arabic", task: "transcribe", chunk_length_s: 30, stride_length_s: 5, ...chance });
       postMessage({ type: "heard", id: data.id, text: String(out.text || "").trim(), ms: performance.now() - started });
     } catch (e) {
       postMessage({ type: "error", id: data.id, message: String((e && e.message) || e) });
