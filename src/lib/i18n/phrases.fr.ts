@@ -2479,6 +2479,8 @@ export const FR_PHRASES: Record<string, string | Plural> = {
   "Subac isn't available at your school yet.": "Le subac n'est pas encore disponible dans ton école.",
   "Allow the microphone so I can hear you, then tap again.": "Autorise le micro pour que je t'entende, puis touche à nouveau.",
   "I didn't hear anything. Tap the microphone and recite again.": "Je n'ai rien entendu. Touche le micro et récite à nouveau.",
+  "I didn't catch that. Listening again in a moment…": "Je n'ai pas bien entendu. J'écoute à nouveau dans un instant…",
+  "Recite the ayah again.": "Récite à nouveau le verset.",
   "The microphone didn't start. Tap it again.": "Le micro n'a pas démarré. Touche-le à nouveau.",
   "Surah": "Sourate",
   "{count} ayah|{count} ayahs": { one: "{count} verset", other: "{count} versets" },

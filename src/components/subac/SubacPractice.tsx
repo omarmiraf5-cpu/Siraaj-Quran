@@ -217,7 +217,19 @@ export function SubacPractice() {
       const p = player.current;
       if (!p) return withElement();
       qariVia.current = "web audio";
-      p.play(urls, () => live.current && then()).catch(() => live.current && withElement());
+      // The element makes the next turn deaf on iPhone and iPad, so Web
+      // Audio gets a second go before falling back to it.
+      const viaWebAudio = (again: boolean) =>
+        p.play(urls, () => live.current && then()).catch((e: Error) => {
+          if (!live.current) return;
+          if (!again) {
+            timers.current.push(window.setTimeout(() => live.current && viaWebAudio(true), 1000));
+            return;
+          }
+          withElement();
+          qariVia.current = `player, after web audio: ${e.message}`;
+        });
+      viaWebAudio(false);
     },
     [qari]
   );
@@ -308,16 +320,18 @@ export function SubacPractice() {
    * SILENCE_MS. `carry` is what was heard before Safari stopped at a pause
    * in the middle of the ayah; listening picks up again from there.
    */
-  const listen = (carry = "", restarts = 0, retry = 0) => {
+  const listen = (carry = "", restarts = 0, retry = 0, note = "") => {
     const Rec = recognitionClass();
     if (!Rec) return;
+    // A tap on the microphone while a retry waits: this is the retry.
+    clearTimers();
     // Safari runs one recognition at a time; one not quite finished makes
     // the next end at once, having heard nothing. Close it first, give it a
     // moment, then start.
     if (openRef.current) {
       cancelRef.current?.();
       setStep("listening");
-      later(() => listen(carry, restarts, retry), 400);
+      later(() => listen(carry, restarts, retry, note), 400);
       return;
     }
     // Let go of the qari's audio first: on an iPhone or iPad, a page still
@@ -331,7 +345,7 @@ export function SubacPractice() {
       el.removeAttribute?.("src");
       el.load?.();
     }
-    setNotice("");
+    setNotice(note);
     setDetails("");
     setStuck(false);
     setHeardSoFar(carry);
@@ -400,7 +414,17 @@ export function SubacPractice() {
         const refused = failed === "not-allowed" || failed === "service-not-allowed" || failed === "language-not-supported";
         const quick = Date.now() - startedAt < 4000 || failed === "aborted";
         if (!refused && quick && retry < 1) {
-          later(() => listen(carry, restarts, retry + 1), 500);
+          later(() => listen(carry, restarts, retry + 1, note), 500);
+          return;
+        }
+        // On iPhone and iPad recognition sometimes starts deaf after the
+        // qari, and starting it again a few seconds later hears (at once
+        // doesn't help). Twice, with a longer wait the second time.
+        const waits = [1500, 3500];
+        if (!refused && webkitOnly() && retry < waits.length) {
+          setNotice(tr("I didn't catch that. Listening again in a moment…"));
+          setStep("ready");
+          later(() => listen(carry, restarts, retry + 1, tr("Recite the ayah again.")), waits[retry]);
           return;
         }
         setNotice(failed ? whyFailed(failed) : tr("I didn't hear anything. Tap the microphone and recite again."));
@@ -410,7 +434,9 @@ export function SubacPractice() {
             `${((Date.now() - startedAt) / 1000).toFixed(1)} s`,
             webkitOnly() ? "safari" : "chrome",
             `got: ${signs.join(" ") || "nothing"}`,
+            `try ${retry + 1}`,
             qariVia.current ? `qari: ${qariVia.current}` : "",
+            player.current ? `sound ${player.current.state}` : "",
           ]
             .filter(Boolean)
             .join(" · ")
@@ -970,6 +996,7 @@ export function SubacPractice() {
                 </span>
               </span>
             </div>
+            {notice && <p className="text-[13px] font-semibold text-amber-700 dark:text-amber-300">{notice}</p>}
             <p className="font-arabic text-[18px] text-ink-muted min-h-[1.6em]" dir="rtl" lang="ar">
               {heardSoFar}
             </p>

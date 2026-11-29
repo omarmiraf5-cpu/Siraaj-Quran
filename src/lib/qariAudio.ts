@@ -29,6 +29,7 @@ export class QariPlayer {
   private ctx: Ctx;
   private node: AudioBufferSourceNode | null = null;
   private turn = 0;
+  private guard = 0;
   private cache = new Map<string, Promise<AudioBuffer>>();
   /** Per server: whether it lets this page fetch from it directly (so later files go the quicker way first). */
   private direct = new Map<string, boolean>();
@@ -40,6 +41,11 @@ export class QariPlayer {
     };
     const C = (w.AudioContext ?? w.webkitAudioContext)!;
     this.ctx = new C();
+  }
+
+  /** "running", or "suspended" or "interrupted" when the phone has paused the page's sound. */
+  get state(): string {
+    return this.ctx.state;
   }
 
   /** Called in a tap: a phone lets the page make sound from then on. */
@@ -106,10 +112,12 @@ export class QariPlayer {
     const turn = this.turn;
     const buffer = await this.load(urls);
     if (turn !== this.turn) return; // Stopped while loading.
+    // An iPhone or iPad can pause the page's sound around the microphone's
+    // turn; it usually lets it go again within a moment or two.
     if (this.ctx.state !== "running") {
       await Promise.race([
-        this.ctx.resume(),
-        new Promise((r) => setTimeout(r, 1500)),
+        this.ctx.resume().catch(() => {}),
+        new Promise((r) => setTimeout(r, 4000)),
       ]);
       if (turn !== this.turn) return;
       if ((this.ctx.state as string) !== "running")
@@ -118,17 +126,24 @@ export class QariPlayer {
     const node = this.ctx.createBufferSource();
     node.buffer = buffer;
     node.connect(this.ctx.destination);
-    node.onended = () => {
+    const done = () => {
       if (this.node !== node) return;
       this.node = null;
+      window.clearTimeout(this.guard);
       onEnded();
     };
+    node.onended = done;
     this.node = node;
     node.start(0);
+    // If the phone pauses the sound mid-ayah, the ayah never ends: carry on
+    // once it should have.
+    window.clearTimeout(this.guard);
+    this.guard = window.setTimeout(done, (buffer.duration + 4) * 1000);
   }
 
   stop() {
     this.turn++;
+    window.clearTimeout(this.guard);
     const node = this.node;
     this.node = null;
     if (!node) return;

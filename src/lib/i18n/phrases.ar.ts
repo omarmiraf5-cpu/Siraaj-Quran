@@ -2479,6 +2479,8 @@ export const AR_PHRASES: Record<string, string | Plural> = {
   "Subac isn't available at your school yet.": "التسميع بالتناوب غير متاح في مدرستك بعد.",
   "Allow the microphone so I can hear you, then tap again.": "اسمح باستخدام الميكروفون لأسمعك، ثم اضغط مرة أخرى.",
   "I didn't hear anything. Tap the microphone and recite again.": "لم أسمع شيئًا. اضغط على الميكروفون واقرأ مرة أخرى.",
+  "I didn't catch that. Listening again in a moment…": "لم ألتقط ذلك. سأستمع مرة أخرى بعد لحظة…",
+  "Recite the ayah again.": "اقرأ الآية مرة أخرى.",
   "The microphone didn't start. Tap it again.": "لم يعمل الميكروفون. اضغط عليه مرة أخرى.",
   "Surah": "السورة",
   "{count} ayah|{count} ayahs": { one: "آية واحدة", two: "آيتان", few: "{count} آيات", many: "{count} آية", other: "{count} آية" },
