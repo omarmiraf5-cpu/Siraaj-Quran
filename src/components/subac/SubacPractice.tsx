@@ -8,7 +8,7 @@ import { JUZ_STARTS } from "@/data/juz-index";
 import { RUB_STARTS } from "@/data/hizb-quarters";
 import { RECITERS, getAudioSources } from "@/lib/recitation";
 import { QariPlayer, relayed, webAudioAvailable } from "@/lib/qariAudio";
-import { MicRecorder, quranVoice, voiceCheckPossible, voiceModelDownloaded, VOICE_MB, type VoiceState } from "@/lib/quranVoice";
+import { MicRecorder, quranVoice, voiceCheckPossible, voiceModelDownloaded, VOICE_MB, type Heard, type VoiceState } from "@/lib/quranVoice";
 import { pageOfPosition } from "@/lib/mushafPlan";
 import { QcfMushafPage, useCarriedWords, usePageLayout } from "@/components/QcfMushafPage";
 import {
@@ -137,6 +137,15 @@ const AUTO_LISTEN_MS = 600;
 const AUTO_LISTEN_WEBKIT_MS = 1200;
 /** With the Qur'an model the microphone is already open: listening starts almost at once, so a quick start isn't cut off. */
 const AUTO_LISTEN_MODEL_MS = 150;
+/** How long "MashaAllah" shows before the qari carries on. */
+const RIGHT_MS = 500;
+/**
+ * A pause this long in the student's recitation, and the recording so far
+ * is checked in the background: if the whole ayah is there, the turn ends
+ * at once rather than after SILENCE_MS. A pause mid-ayah checks as
+ * incomplete, and the student still has the full SILENCE_MS to carry on.
+ */
+const PAUSE_MS = 600;
 /** How long a wrong ayah stays on screen, its missed words in red, before the qari recites it. */
 const CORRECT_MS = 3000;
 
@@ -403,7 +412,7 @@ export function SubacPractice() {
     }));
     // Right: on to the next. Wrong: the student sees what was missed, then
     // the qari recites their ayah and carries on with his own.
-    if (c.right) later(() => goTo(idx + 1), 1600);
+    if (c.right) later(() => goTo(idx + 1), RIGHT_MS);
     else later(() => correct(), CORRECT_MS);
   };
 
@@ -594,7 +603,41 @@ export function SubacPractice() {
     level.current = 0;
     setStep("listening");
     const startedAt = Date.now();
-    const take = m.record({ quietMs: SILENCE_MS, noVoiceMs: 8000, maxMs: 180000, onLevel: (l) => (level.current = l) });
+    const voice = quranVoice();
+    const expected = textAt(place);
+    // Checks taken at pauses: the latest, and one whose result ended the turn.
+    let ended = false;
+    let checking = false;
+    let latest: { version: number; heard: Promise<Heard> } | null = null;
+    let complete: Heard | null = null;
+    const take = m.record({
+      quietMs: SILENCE_MS,
+      noVoiceMs: 8000,
+      maxMs: 180000,
+      onLevel: (l) => (level.current = l),
+      pauseMs: PAUSE_MS,
+      onPause: () => {
+        if (ended || checking || voice.state !== "ready") return;
+        const snap = take.snapshot();
+        if (!snap) return;
+        checking = true;
+        const mine = { version: snap.version, heard: voice.hear(snap.audio) };
+        latest = mine;
+        mine.heard
+          .then((h) => {
+            if (ended || !live.current) return;
+            // The whole ayah is there: no need to wait out the silence.
+            if (checkAyah(expected, h.text, { strict: true }).right) {
+              complete = h;
+              take.finish();
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            checking = false;
+          });
+      },
+    });
     stopRef.current = take.finish;
     cancelRef.current = take.cancel;
     const giveUp = (message: string, why: string) => {
@@ -607,13 +650,17 @@ export function SubacPractice() {
       .then(async (t) => {
         stopRef.current = null;
         cancelRef.current = null;
+        ended = true;
         if (!t || !live.current) return; // Stopped, or "check myself".
         if (!t.spoke) return giveUp(tr("I didn't hear anything. Tap the microphone and recite again."), t.gotSound ? "only quiet" : "no sound from the microphone");
-        setStep("checking");
         setSecondLook(false);
+        // Checked already: at the pause that ended the turn, or at the last
+        // pause, if nothing has been said since.
+        const ready: Heard | null = complete;
+        const fresh = latest as { version: number; heard: Promise<Heard> } | null;
+        if (!ready) setStep("checking");
         try {
-          const voice = quranVoice();
-          const h = await voice.hear(t.audio);
+          const h = ready ?? (fresh && fresh.version === t.version ? await fresh.heard.catch(() => voice.hear(t.audio)) : await voice.hear(t.audio));
           if (!live.current) return;
           let text = h.text;
           let ms = h.ms;

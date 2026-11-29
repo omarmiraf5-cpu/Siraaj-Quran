@@ -75,6 +75,14 @@ class QuranVoice {
     { resolve: (h: Heard) => void; reject: (e: Error) => void }
   >();
   private listeners = new Set<() => void>();
+  /** Requests go to the worker one at a time: the model runs one at once. */
+  private chain: Promise<unknown> = Promise.resolve();
+
+  private inTurn<T>(send: () => Promise<T>): Promise<T> {
+    const p = this.chain.then(send, send);
+    this.chain = p.catch(() => {});
+    return p;
+  }
 
   subscribe(fn: () => void): () => void {
     this.listeners.add(fn);
@@ -137,22 +145,32 @@ class QuranVoice {
       return Promise.reject(
         new Error(this.failure || `not loaded (${this.state})`)
       );
-    const id = this.next++;
-    return new Promise<Heard>((resolve, reject) => {
-      this.waiting.set(id, { resolve, reject });
-      this.worker?.postMessage({ type: "again", id, temperature });
-    });
+    return this.inTurn(
+      () =>
+        new Promise<Heard>((resolve, reject) => {
+          if (!this.worker)
+            return reject(new Error(this.failure || "not loaded"));
+          const id = this.next++;
+          this.waiting.set(id, { resolve, reject });
+          this.worker.postMessage({ type: "again", id, temperature });
+        })
+    );
   }
 
   /** What the model hears in 16 kHz mono audio. Waits for the model if it's still loading. */
   hear(audio: Float32Array): Promise<Heard> {
     if (this.state === "failed") return Promise.reject(new Error(this.failure));
     this.load();
-    const id = this.next++;
-    return new Promise<Heard>((resolve, reject) => {
-      this.waiting.set(id, { resolve, reject });
-      this.worker?.postMessage({ type: "hear", id, audio }, [audio.buffer]);
-    });
+    return this.inTurn(
+      () =>
+        new Promise<Heard>((resolve, reject) => {
+          if (!this.worker)
+            return reject(new Error(this.failure || "not loaded"));
+          const id = this.next++;
+          this.waiting.set(id, { resolve, reject });
+          this.worker.postMessage({ type: "hear", id, audio }, [audio.buffer]);
+        })
+    );
   }
 }
 
@@ -173,6 +191,13 @@ export interface Take {
   secs: number;
   /** Whether the microphone sent any sound at all (not even quiet). */
   gotSound: boolean;
+  /** Goes up each time the voice starts again after a pause: a snapshot with the same number has everything said. */
+  version: number;
+}
+
+export interface Snapshot {
+  audio: Float32Array;
+  version: number;
 }
 
 export interface Recording {
@@ -181,6 +206,8 @@ export interface Recording {
   finish: () => void;
   /** End now and keep nothing. */
   cancel: () => void;
+  /** The recording so far, trimmed like a finished one; null before any voice. */
+  snapshot: () => Snapshot | null;
 }
 
 /** Averages the samples each 16 kHz sample spans: a low-pass and a resample in one. */
@@ -251,8 +278,12 @@ export class MicRecorder {
     maxMs: number;
     onLevel?: (level: number) => void;
     onVoice?: () => void;
+    /** Quiet this long after the voice is a pause: `onPause` is called, once per pause. */
+    pauseMs?: number;
+    onPause?: () => void;
   }): Recording {
     this.stopCurrent?.();
+    let snap: () => Snapshot | null = () => null;
     // A tap on "I've finished" or Stop while the microphone is still opening.
     let early: boolean | null = null;
     let end: (keep: boolean) => void = (keep) => {
@@ -288,6 +319,28 @@ export class MicRecorder {
         const startedAt = performance.now();
         let voiceAt = 0;
         let finished = false;
+        let paused = false;
+        let version = 0;
+
+        // A little before the voice began and after it ended, at 16 kHz.
+        const trimmed = (): Float32Array => {
+          const per = 4096 / rate;
+          const from = Math.max(0, firstVoice - Math.ceil(0.5 / per));
+          const to = Math.min(
+            chunks.length,
+            lastVoice + 1 + Math.ceil(0.6 / per)
+          );
+          const kept = chunks.slice(from, to);
+          const flat = new Float32Array(kept.reduce((n, c) => n + c.length, 0));
+          let at = 0;
+          for (const c of kept) {
+            flat.set(c, at);
+            at += c.length;
+          }
+          return to16k(flat, rate);
+        };
+        snap = () =>
+          firstVoice < 0 || finished ? null : { audio: trimmed(), version };
 
         const stop = (keep: boolean) => {
           if (finished) return;
@@ -308,23 +361,16 @@ export class MicRecorder {
               spoke,
               secs: 0,
               gotSound,
+              version,
             });
-          // A little before the voice began and after it ended.
-          const per = 4096 / rate;
-          const from = Math.max(0, firstVoice - Math.ceil(0.5 / per));
-          const to = Math.min(
-            chunks.length,
-            lastVoice + 1 + Math.ceil(0.6 / per)
-          );
-          const kept = chunks.slice(from, to);
-          const flat = new Float32Array(kept.reduce((n, c) => n + c.length, 0));
-          let at = 0;
-          for (const c of kept) {
-            flat.set(c, at);
-            at += c.length;
-          }
-          const audio = to16k(flat, rate);
-          resolve({ audio, spoke, secs: audio.length / 16000, gotSound });
+          const audio = trimmed();
+          resolve({
+            audio,
+            spoke,
+            secs: audio.length / 16000,
+            gotSound,
+            version,
+          });
         };
         end = stop;
         this.stopCurrent = () => stop(false);
@@ -349,6 +395,10 @@ export class MicRecorder {
             if (firstVoice >= 0) {
               lastVoice = chunks.length - 1;
               voiceAt = performance.now();
+              if (paused) {
+                paused = false;
+                version++;
+              }
             }
           } else {
             loudRun = 0;
@@ -364,6 +414,15 @@ export class MicRecorder {
         const watch = window.setInterval(() => {
           const now = performance.now();
           if (
+            firstVoice >= 0 &&
+            !paused &&
+            opts.pauseMs &&
+            now - voiceAt >= opts.pauseMs
+          ) {
+            paused = true;
+            opts.onPause?.();
+          }
+          if (
             firstVoice >= 0
               ? now - voiceAt >= opts.quietMs
               : now - startedAt >= opts.noVoiceMs
@@ -374,7 +433,12 @@ export class MicRecorder {
       };
       go().catch(reject);
     });
-    return { done, finish: () => end(true), cancel: () => end(false) };
+    return {
+      done,
+      finish: () => end(true),
+      cancel: () => end(false),
+      snapshot: () => snap(),
+    };
   }
 
   /** Lets go of the microphone (the end of the session). */

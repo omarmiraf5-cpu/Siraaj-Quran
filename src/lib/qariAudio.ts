@@ -27,6 +27,34 @@ export function webAudioAvailable(): boolean {
   return !!(w.AudioContext ?? w.webkitAudioContext);
 }
 
+/**
+ * Where the sound in a recording starts and ends: the ayah files carry up to
+ * a second of silence at each end, which would otherwise be waited through
+ * at every change of turn. A little is kept either side, for the voice's
+ * own fade.
+ */
+const spans = new WeakMap<AudioBuffer, [number, number]>();
+function soundSpan(buffer: AudioBuffer): [number, number] {
+  const had = spans.get(buffer);
+  if (had) return had;
+  const data = buffer.getChannelData(0);
+  let peak = 0;
+  for (let i = 0; i < data.length; i += 16)
+    peak = Math.max(peak, Math.abs(data[i]));
+  const quiet = Math.max(0.003, peak * 0.02);
+  let first = 0;
+  while (first < data.length && Math.abs(data[first]) < quiet) first++;
+  let last = data.length - 1;
+  while (last > first && Math.abs(data[last]) < quiet) last--;
+  const rate = buffer.sampleRate;
+  const from = Math.max(0, first / rate - 0.05);
+  const to = Math.min(buffer.duration, last / rate + 0.15);
+  const span: [number, number] =
+    to > from ? [from, to - from] : [0, buffer.duration];
+  spans.set(buffer, span);
+  return span;
+}
+
 /** Keeps the last few ayahs decoded: the one playing and the ones coming up. */
 const KEEP = 8;
 
@@ -139,11 +167,12 @@ export class QariPlayer {
     };
     node.onended = done;
     this.node = node;
-    node.start(0);
+    const [from, length] = soundSpan(buffer);
+    node.start(0, from, length);
     // If the phone pauses the sound mid-ayah, the ayah never ends: carry on
     // once it should have.
     window.clearTimeout(this.guard);
-    this.guard = window.setTimeout(done, (buffer.duration + 4) * 1000);
+    this.guard = window.setTimeout(done, (length + 4) * 1000);
   }
 
   stop() {
