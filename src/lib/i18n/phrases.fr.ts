@@ -2534,4 +2534,11 @@ export const FR_PHRASES: Record<string, string | Plural> = {
   "Choose another": "Choisir autre chose",
   "Surah {name} begins": "Début de la sourate {name}",
   "The words in red weren't heard. It checks your words, not your tajweed.": "Les mots en rouge n’ont pas été entendus. Il vérifie tes mots, pas ton tajwid.",
+  "Allow the microphone for this site, then tap again.": "Autorise le micro pour ce site, puis touche à nouveau.",
+  "Speech recognition is switched off on this device. On an iPhone or iPad, turn on Dictation in Settings, General, Keyboard, then try again.": "La reconnaissance vocale est désactivée sur cet appareil. Sur iPhone ou iPad, active la dictée dans Réglages, Général, Clavier, puis réessaie.",
+  "This device can't recognise Arabic speech yet.": "Cet appareil ne reconnaît pas encore l’arabe parlé.",
+  "Speech recognition needs the internet. Check your connection.": "La reconnaissance vocale a besoin d’internet. Vérifie ta connexion.",
+  "The microphone is busy or missing.": "Le micro est occupé ou absent.",
+  "Check myself instead": "Me vérifier moi-même",
+  "Not working? Check myself": "Ça ne marche pas ? Me vérifier",
 };

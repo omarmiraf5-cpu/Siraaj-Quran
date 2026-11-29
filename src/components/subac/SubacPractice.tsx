@@ -83,6 +83,13 @@ function recognitionClass(): (new () => Recognition) | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
+/** Safari's engine: every browser on an iPhone or iPad, and Safari on a Mac. */
+function webkitOnly(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent;
+  return /CriOS|FxiOS|EdgiOS/.test(ua) || (/AppleWebKit/.test(ua) && /Safari/.test(ua) && !/Chrome|Chromium|Edg|OPR|Android/.test(ua));
+}
+
 const field =
   "w-full min-h-11 bg-surface-card border border-surface-border rounded-2xl px-3 py-2.5 text-[15px] text-ink focus:outline-none focus:border-brand-navy focus:ring-2 focus:ring-brand-gold/35 transition";
 /** A pause this long after the last word heard ends the student's turn. */
@@ -108,11 +115,14 @@ export function SubacPractice() {
   const [peek, setPeek] = useState(false);
   const [qariFailed, setQariFailed] = useState(false);
   const [notice, setNotice] = useState("");
+  /** Recognition just failed: offer the student another way through this ayah. */
+  const [stuck, setStuck] = useState(false);
   const [results, setResults] = useState<Record<number, Result>>({});
   const [burst, setBurst] = useState(0);
 
   const audio = useRef<HTMLAudioElement | null>(null);
   const rec = useRef<Recognition | null>(null);
+  const stopRef = useRef<(() => void) | null>(null);
   const timers = useRef<number[]>([]);
   const live = useRef(true);
 
@@ -245,21 +255,57 @@ export function SubacPractice() {
   const listen = () => {
     const Rec = recognitionClass();
     if (!Rec) return;
-    audio.current?.pause();
+    // Let go of the qari's audio first: on an iPhone or iPad, a page still
+    // holding its player can leave the microphone with nothing to hear.
+    const el = audio.current;
+    if (el) {
+      el.pause();
+      el.onended = null;
+      el.onerror = null;
+      el.removeAttribute?.("src");
+      el.load?.();
+    }
     setNotice("");
+    setStuck(false);
     setHeardSoFar("");
     const r = new Rec();
     rec.current = r;
     r.lang = "ar-SA";
-    r.continuous = true;
+    // Safari's continuous listening is unreliable on iPhone and iPad: there
+    // it listens for one stretch of speech and ends at the pause after it.
+    r.continuous = !webkitOnly();
     r.interimResults = true;
     let finalText = "";
     let latest = "";
     let silence = 0;
     let failed = "";
+    let ended = false;
     const quiet = () => {
       window.clearTimeout(silence);
-      silence = window.setTimeout(() => r.stop(), SILENCE_MS);
+      silence = window.setTimeout(() => stopNow(), SILENCE_MS);
+    };
+    // Ask it to stop, and if it never says it has (a browser can leave
+    // recognition hanging), carry on as if it had.
+    const stopNow = () => {
+      try {
+        r.stop();
+      } catch {}
+      window.setTimeout(() => finish(), 1500);
+    };
+    stopRef.current = stopNow;
+    const finish = () => {
+      if (ended) return;
+      ended = true;
+      window.clearTimeout(silence);
+      stopRef.current = null;
+      if (!live.current) return;
+      if (!latest) {
+        setNotice(failed ? whyFailed(failed) : tr("I didn't hear anything. Tap the microphone and recite again."));
+        setStuck(true);
+        setStep("ready");
+        return;
+      }
+      judge(latest);
     };
     r.onresult = (e) => {
       let interim = "";
@@ -275,33 +321,51 @@ export function SubacPractice() {
     r.onerror = (e) => {
       failed = e.error;
     };
-    r.onend = () => {
-      window.clearTimeout(silence);
-      if (!live.current) return;
-      if (failed === "not-allowed" || failed === "service-not-allowed") {
-        setNotice(tr("Allow the microphone so I can hear you, then tap again."));
-        setStep("ready");
-        return;
-      }
-      if (!latest) {
-        setNotice(tr("I didn't hear anything. Tap the microphone and recite again."));
-        setStep("ready");
-        return;
-      }
-      judge(latest);
-    };
+    r.onend = finish;
     setStep("listening");
     try {
       r.start();
-      // Nothing at all for a while: stop rather than listen for ever.
-      silence = window.setTimeout(() => r.stop(), 12000);
+      // Nothing heard at all for a while: stop rather than listen for ever.
+      silence = window.setTimeout(() => stopNow(), 8000);
     } catch {
       setNotice(tr("The microphone didn't start. Tap it again."));
+      setStuck(true);
       setStep("ready");
     }
   };
 
-  const finished = () => rec.current?.stop();
+  const finished = () => (stopRef.current ? stopRef.current() : rec.current?.stop());
+
+  /** Why the phone's speech recognition gave up, and what to do about it. */
+  const whyFailed = (error: string): string => {
+    switch (error) {
+      case "not-allowed":
+        return tr("Allow the microphone for this site, then tap again.");
+      case "service-not-allowed":
+        return tr("Speech recognition is switched off on this device. On an iPhone or iPad, turn on Dictation in Settings, General, Keyboard, then try again.");
+      case "language-not-supported":
+        return tr("This device can't recognise Arabic speech yet.");
+      case "network":
+        return tr("Speech recognition needs the internet. Check your connection.");
+      case "audio-capture":
+        return tr("The microphone is busy or missing.");
+      default:
+        return tr("I didn't hear anything. Tap the microphone and recite again.");
+    }
+  };
+
+  /** This turn without the voice check: recite, then check yourself against the page. */
+  const checkMyself = () => {
+    clearTimers();
+    try {
+      rec.current?.abort();
+    } catch {}
+    stopRef.current = null;
+    setStuck(false);
+    setNotice("");
+    setPeek(false);
+    setStep("self");
+  };
 
   const tryAgain = () => {
     clearTimers();
@@ -325,6 +389,25 @@ export function SubacPractice() {
   };
 
   const mine = useMemo(() => seq.map((_, i) => i).filter((i) => whoRecites(i, first) === "student"), [seq, first]);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (phase !== "running") return;
+    const key = `${seq[idx]?.[0]}:${seq[idx]?.[1]}`;
+    let tries = 0;
+    // The page's words arrive once its font has: look for a moment.
+    const look = window.setInterval(() => {
+      const el = document.querySelector<HTMLElement>(`.mushaf-page [data-ayah="${key}"]`);
+      if (!el && ++tries < 20) return;
+      window.clearInterval(look);
+      if (!el) return;
+      const wide = window.matchMedia("(min-width: 1024px)").matches;
+      const top = wide ? 16 : (panelRef.current?.getBoundingClientRect().bottom ?? 0) + 8;
+      const bottom = window.innerHeight - 110;
+      const r = el.getBoundingClientRect();
+      if (r.top < top || r.bottom > bottom) window.scrollBy({ top: r.top - (top + bottom) / 2 + r.height / 2, behavior: "smooth" });
+    }, 150);
+    return () => window.clearInterval(look);
+  }, [phase, idx, step, seq]);
 
   const pageNum = pageOfPosition({ surah: place[0], ayah: place[1] });
   const layout = usePageLayout(pageNum);
@@ -638,7 +721,9 @@ export function SubacPractice() {
   const yourTurn = step !== "bismillah" && whoRecites(idx, first) === "student";
   const a = place[1];
   return (
-    <div className="space-y-3">
+    <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-5 lg:items-start">
+      {/* On a phone these two sit above the page and the turn panel stays pinned while it scrolls; on a wide screen they sit beside it. */}
+      <div className="contents lg:block lg:order-2 lg:sticky lg:top-4 lg:space-y-3">
       <div className="bg-surface-card rounded-3xl border border-surface-border shadow-card p-4">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -675,7 +760,10 @@ export function SubacPractice() {
       </div>
 
       {/* Whose turn it is, and what to do about it. */}
-      <div className={`rounded-3xl border shadow-card p-4 bg-surface-card ${yourTurn ? "border-brand-navy/40" : "border-surface-border"}`}>
+      <div
+        ref={panelRef}
+        className={`sticky top-2 z-20 lg:static rounded-3xl border shadow-card p-4 bg-surface-card ${yourTurn ? "border-brand-navy/40" : "border-surface-border"}`}
+      >
         {(step === "bismillah" || step === "qari" || step === "replay") && (
           <div className="space-y-2">
             <div className="flex items-center gap-3">
@@ -728,6 +816,11 @@ export function SubacPractice() {
               </button>
             </div>
             {notice && <p className="text-[13px] text-amber-700 dark:text-amber-300">{notice}</p>}
+            {stuck && (
+              <button type="button" onClick={checkMyself} className="btn btn-secondary">
+                {tr("Check myself instead")}
+              </button>
+            )}
           </div>
         )}
 
@@ -750,6 +843,9 @@ export function SubacPractice() {
             <p className="font-arabic text-[18px] text-ink-muted min-h-[1.6em]" dir="rtl" lang="ar">
               {heardSoFar}
             </p>
+            <button type="button" onClick={checkMyself} className="text-[13px] font-semibold text-ink-muted underline underline-offset-2">
+              {tr("Not working? Check myself")}
+            </button>
           </div>
         )}
 
@@ -825,9 +921,13 @@ export function SubacPractice() {
         )}
       </div>
 
-      {/* The Mushaf: what has been recited shows, the rest stays hidden until its turn. */}
-      <div className="mushaf-root">
-        <div className="mushaf-page relative mx-auto bg-[var(--mushaf-page)] text-[var(--mushaf-ink)] flex flex-col aspect-[1/1.545] overflow-hidden rounded-sm shadow-[0_1px_4px_rgba(60,45,20,0.12)]">
+      </div>
+
+      {/* The Mushaf: what has been recited shows, the rest stays hidden until its turn. Sized to fit the screen. */}
+      <div className="mushaf-root lg:order-1 [--subac-page-h:min(calc(100svh-170px),142cqw)] lg:[--subac-page-h:min(calc(100svh-140px),142cqw)]">
+        <div
+          style={{ height: "var(--subac-page-h)" }}
+          className="mushaf-page relative mx-auto bg-[var(--mushaf-page)] text-[var(--mushaf-ink)] flex flex-col aspect-[1/1.545] overflow-hidden rounded-sm shadow-[0_1px_4px_rgba(60,45,20,0.12)]">
           <div className="relative px-[5%] pt-[3%] pb-[4%] flex flex-col flex-1 min-h-0" dir="rtl" lang="ar">
             <QcfMushafPage
               pageNum={pageNum}

@@ -556,6 +556,7 @@ export function QcfMushafPage({
                   key={`${si}-${ci}`}
                   data-glyph=""
                   data-word={place ? wordKey(place) : undefined}
+                  data-ayah={typeof key === "string" ? key : undefined}
                   role={tappable ? "button" : undefined}
                   tabIndex={tappable ? 0 : undefined}
                   onClick={tap}

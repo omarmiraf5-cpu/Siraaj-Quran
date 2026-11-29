@@ -2534,4 +2534,11 @@ export const AR_PHRASES: Record<string, string | Plural> = {
   "Choose another": "اختر غيرها",
   "Surah {name} begins": "تبدأ سورة {name}",
   "The words in red weren't heard. It checks your words, not your tajweed.": "الكلمات الحمراء لم تُسمع. يتحقق من كلماتك، لا من تجويدك.",
+  "Allow the microphone for this site, then tap again.": "اسمح لهذا الموقع باستخدام الميكروفون، ثم اضغط مرة أخرى.",
+  "Speech recognition is switched off on this device. On an iPhone or iPad, turn on Dictation in Settings, General, Keyboard, then try again.": "التعرّف على الصوت متوقف على هذا الجهاز. في iPhone أو iPad، شغّل الإملاء من الإعدادات، ثم عام، ثم لوحة المفاتيح، ثم حاول مرة أخرى.",
+  "This device can't recognise Arabic speech yet.": "هذا الجهاز لا يتعرّف على الكلام العربي بعد.",
+  "Speech recognition needs the internet. Check your connection.": "التعرّف على الصوت يحتاج إلى الإنترنت. تحقق من اتصالك.",
+  "The microphone is busy or missing.": "الميكروفون مشغول أو غير موجود.",
+  "Check myself instead": "أراجع نفسي بدلًا من ذلك",
+  "Not working? Check myself": "لا يعمل؟ أراجع نفسي",
 };
