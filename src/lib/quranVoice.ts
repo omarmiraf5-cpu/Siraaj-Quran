@@ -149,7 +149,7 @@ class QuranVoice {
       () =>
         new Promise<Heard>((resolve, reject) => {
           if (!this.worker)
-            return reject(new Error(this.failure || "not loaded"));
+            return reject(new Error(this.failure || `not loaded (${this.state})`));
           const id = this.next++;
           this.waiting.set(id, { resolve, reject });
           this.worker.postMessage({ type: "again", id, temperature });
@@ -165,7 +165,7 @@ class QuranVoice {
       () =>
         new Promise<Heard>((resolve, reject) => {
           if (!this.worker)
-            return reject(new Error(this.failure || "not loaded"));
+            return reject(new Error(this.failure || `not loaded (${this.state})`));
           const id = this.next++;
           this.waiting.set(id, { resolve, reject });
           this.worker.postMessage({ type: "hear", id, audio }, [audio.buffer]);
