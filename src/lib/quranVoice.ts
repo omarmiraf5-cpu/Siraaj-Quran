@@ -28,6 +28,8 @@ export interface Heard {
 export interface Verified {
   /** Whether the recording says exactly the ayah's reference; null when there's no reference to check against. */
   match: boolean | null;
+  /** Exactly the reference, or near enough that the differences are mishearings (a near second choice, not at the end). */
+  close: boolean;
   /** How many word pieces differ from the reference. */
   misses: number;
   /** Where, as a share of the way through, it first differs (1: nowhere). */
@@ -149,6 +151,7 @@ class QuranVoice {
         else if (data.type === "verified")
           wait?.resolve({
             match: data.match,
+            close: !!data.close,
             misses: data.misses ?? 0,
             from: data.from ?? 1,
             ms: data.ms,

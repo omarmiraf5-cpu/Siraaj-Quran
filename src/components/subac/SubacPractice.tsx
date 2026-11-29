@@ -672,8 +672,8 @@ export function SubacPractice() {
           result
             .then((v) => {
               if (ended || !live.current) return;
-              if (v?.match) {
-                // The whole ayah, exactly: no need to wait out the silence.
+              if (v?.match || v?.close) {
+                // The whole ayah (a misheard letter aside): no need to wait out the silence.
                 complete = { text: reference.text, ms: v.ms };
                 take.finish();
               } else if (v && (v.from < 0.3 || v.misses <= 3)) {
@@ -738,7 +738,7 @@ export function SubacPractice() {
             const last = verified as { version: number; result: Promise<Verified | null> } | null;
             const v = last && last.version === t.version ? await last.result : await voice.verify(key, t.audio).catch(() => null);
             if (!live.current) return;
-            if (v?.match) ready = { text: reference.text, ms: v.ms };
+            if (v?.match || v?.close) ready = { text: reference.text, ms: v.ms };
           }
           const h = ready ?? (fresh && fresh.version === t.version ? await fresh.heard.catch(() => voice.hear(t.audio)) : await voice.hear(t.audio));
           if (!live.current) return;

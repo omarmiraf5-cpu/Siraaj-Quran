@@ -14,12 +14,17 @@
 // - again: the last recording once more, with a little chance in the decoding.
 // - prepare: write out the qari's recording of an ayah and keep it, word
 //   piece by word piece, as that ayah's reference.
-// - verify: whether a recording says exactly the reference, in one pass:
+// - verify: whether a recording says the reference, in one pass:
 //   the model is shown the reference and, at each step, asked which piece it
 //   would have written. If it would have chosen the reference's piece every
 //   time, writing it out step by step would have given the reference: the
-//   same answer as "hear", much sooner. Anything else, and the page falls
-//   back to "hear".
+//   same answer as "hear", much sooner. It also says whether it came
+//   "close": where its first choice differs, the reference's piece was a
+//   near second (ranked within the top 6, with some real chance), at no more
+//   than 4 places, and none in the last fifth of the ayah. That is how a
+//   misheard letter looks (عائلا written out as عائدة); a different word
+//   or ayah scores far lower, and a cut-short ending differs at the end.
+//   Anything else, and the page falls back to "hear".
 
 import { env, pipeline, Tensor } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js";
 
@@ -122,24 +127,38 @@ onmessage = async ({ data }) => {
       const logits = out.logits.data;
       let misses = 0;
       let firstMiss = -1;
+      let close = true;
+      const steps = length - prefix.length;
       for (let p = prefix.length - 1; p < length - 1; p++) {
+        const o = p * vocab;
         let best = 0;
         let top = -Infinity;
-        for (let v = 0, o = p * vocab; v < vocab; v++) {
+        for (let v = 0; v < vocab; v++) {
           if (logits[o + v] > top) {
             top = logits[o + v];
             best = v;
           }
         }
-        if (best !== seq[p + 1]) {
-          if (firstMiss < 0) firstMiss = p - (prefix.length - 1);
-          misses++;
+        const want = seq[p + 1];
+        if (best === want) continue;
+        const at = p - (prefix.length - 1);
+        if (firstMiss < 0) firstMiss = at;
+        misses++;
+        // How near a second the reference's piece was.
+        const mine = logits[o + want];
+        let rank = 0;
+        let sum = 0;
+        for (let v = 0; v < vocab; v++) {
+          sum += Math.exp(logits[o + v] - top);
+          if (logits[o + v] > mine) rank++;
         }
+        const chance = Math.exp(mine - top) / sum;
+        if (want === end || rank > 5 || chance < 0.01 || at / (steps - 1) >= 0.8) close = false;
       }
+      if (misses > 4) close = false;
       // Where it first parts from the reference, as a share of the way through:
       // early on, a different ayah; only near the end, an ayah not yet finished.
-      const steps = length - prefix.length;
-      postMessage({ type: "verified", id: data.id, match: misses === 0, misses, from: firstMiss < 0 ? 1 : firstMiss / steps, ms: performance.now() - started, parts: [featured - started, modelled - featured, performance.now() - modelled] });
+      postMessage({ type: "verified", id: data.id, match: misses === 0, close: misses === 0 || close, misses, from: firstMiss < 0 ? 1 : firstMiss / steps, ms: performance.now() - started, parts: [featured - started, modelled - featured, performance.now() - modelled] });
     } catch (e) {
       postMessage({ type: "error", id: data.id, message: String((e && e.message) || e) });
     }
