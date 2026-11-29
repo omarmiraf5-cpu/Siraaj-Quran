@@ -1,0 +1,149 @@
+/**
+ * The qari played through the Web Audio API instead of an <audio> element.
+ *
+ * On iPhone and iPad, once an <audio> element has played, Safari's speech
+ * recognition hears nothing the next time it starts (WebKit bug 321436):
+ * the first turn is heard, every turn after the qari is not. Pausing or
+ * unloading the element doesn't help, and neither does waiting. Sound played
+ * through Web Audio leaves recognition alone.
+ *
+ * Each ayah's file is fetched and decoded: straight from its server where it
+ * allows that, otherwise through this site (/api/qari-audio).
+ */
+
+type Ctx = AudioContext;
+
+export function webAudioAvailable(): boolean {
+  if (typeof window === "undefined") return false;
+  const w = window as unknown as {
+    AudioContext?: unknown;
+    webkitAudioContext?: unknown;
+  };
+  return !!(w.AudioContext ?? w.webkitAudioContext);
+}
+
+/** Keeps the last few ayahs decoded: the one playing and the ones coming up. */
+const KEEP = 8;
+
+export class QariPlayer {
+  private ctx: Ctx;
+  private node: AudioBufferSourceNode | null = null;
+  private turn = 0;
+  private cache = new Map<string, Promise<AudioBuffer>>();
+  /** Per server: whether it lets this page fetch from it directly (so later files go the quicker way first). */
+  private direct = new Map<string, boolean>();
+
+  constructor() {
+    const w = window as unknown as {
+      AudioContext?: new () => Ctx;
+      webkitAudioContext?: new () => Ctx;
+    };
+    const C = (w.AudioContext ?? w.webkitAudioContext)!;
+    this.ctx = new C();
+  }
+
+  /** Called in a tap: a phone lets the page make sound from then on. */
+  unlock() {
+    this.ctx.resume().catch(() => {});
+    try {
+      const s = this.ctx.createBufferSource();
+      s.buffer = this.ctx.createBuffer(1, 1, 22050);
+      s.connect(this.ctx.destination);
+      s.start(0);
+    } catch {}
+  }
+
+  /** The ayah's sound, from the first of its sources that gives one. Kept, so asking early makes it ready. */
+  load(urls: string[]): Promise<AudioBuffer> {
+    const key = urls.join(" ");
+    const had = this.cache.get(key);
+    if (had) {
+      // Most recently wanted goes to the back of the queue.
+      this.cache.delete(key);
+      this.cache.set(key, had);
+      return had;
+    }
+    const p = this.fetchFirst(urls);
+    p.catch(() => this.cache.delete(key));
+    this.cache.set(key, p);
+    while (this.cache.size > KEEP)
+      this.cache.delete(this.cache.keys().next().value as string);
+    return p;
+  }
+
+  private async fetchFirst(urls: string[]): Promise<AudioBuffer> {
+    for (const url of urls) {
+      const host = new URL(url).hostname;
+      const relayed = `/api/qari-audio?u=${encodeURIComponent(url)}`;
+      const ways = this.direct.get(host) === false ? [relayed] : [url, relayed];
+      for (const via of ways) {
+        try {
+          const r = await fetch(via).catch((e) => {
+            if (via === url) this.direct.set(host, false);
+            throw e;
+          });
+          if (!r.ok) continue;
+          const bytes = await r.arrayBuffer();
+          // The callback form: older Safari has no promise form.
+          return await new Promise<AudioBuffer>((resolve, reject) =>
+            this.ctx.decodeAudioData(bytes, resolve, reject)
+          );
+        } catch {
+          // Refused across sites, or not audio: try the next way.
+        }
+      }
+    }
+    throw new Error(`no audio from ${urls.length} sources`);
+  }
+
+  /**
+   * Plays the ayah; `onEnded` when it has finished (not when stopped).
+   * Rejects if no source could be loaded or the sound can't start, so the
+   * caller can fall back to the <audio> element.
+   */
+  async play(urls: string[], onEnded: () => void): Promise<void> {
+    this.stop();
+    const turn = this.turn;
+    const buffer = await this.load(urls);
+    if (turn !== this.turn) return; // Stopped while loading.
+    if (this.ctx.state !== "running") {
+      await Promise.race([
+        this.ctx.resume(),
+        new Promise((r) => setTimeout(r, 1500)),
+      ]);
+      if (turn !== this.turn) return;
+      if ((this.ctx.state as string) !== "running")
+        throw new Error(`audio ${this.ctx.state}`);
+    }
+    const node = this.ctx.createBufferSource();
+    node.buffer = buffer;
+    node.connect(this.ctx.destination);
+    node.onended = () => {
+      if (this.node !== node) return;
+      this.node = null;
+      onEnded();
+    };
+    this.node = node;
+    node.start(0);
+  }
+
+  stop() {
+    this.turn++;
+    const node = this.node;
+    this.node = null;
+    if (!node) return;
+    node.onended = null;
+    try {
+      node.stop();
+    } catch {}
+    try {
+      node.disconnect();
+    } catch {}
+  }
+
+  close() {
+    this.stop();
+    this.cache.clear();
+    this.ctx.close().catch(() => {});
+  }
+}

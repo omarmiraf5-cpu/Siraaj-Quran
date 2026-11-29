@@ -7,6 +7,7 @@ import { HIZB_STARTS, SURAHS, TOTAL_PAGES } from "@/data/mushaf-index";
 import { JUZ_STARTS } from "@/data/juz-index";
 import { RUB_STARTS } from "@/data/hizb-quarters";
 import { RECITERS, getAudioSources } from "@/lib/recitation";
+import { QariPlayer, webAudioAvailable } from "@/lib/qariAudio";
 import { pageOfPosition } from "@/lib/mushafPlan";
 import { QcfMushafPage, useCarriedWords, usePageLayout } from "@/components/QcfMushafPage";
 import {
@@ -73,6 +74,9 @@ interface Recognition {
   onresult: ((e: RecognitionEvent) => void) | null;
   onerror: ((e: { error: string }) => void) | null;
   onend: (() => void) | null;
+  onaudiostart?: (() => void) | null;
+  onsoundstart?: (() => void) | null;
+  onspeechstart?: (() => void) | null;
   start(): void;
   stop(): void;
   abort(): void;
@@ -81,16 +85,6 @@ function recognitionClass(): (new () => Recognition) | null {
   if (typeof window === "undefined") return null;
   const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
-
-/** Tells Safari what the page's sound is for, where it lets a page say so. */
-function soundFor(type: "play-and-record" | "auto") {
-  try {
-    const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
-    if (session) session.type = type;
-  } catch {
-    // Not offered here: nothing to set.
-  }
 }
 
 /** Safari's engine: every browser on an iPhone or iPad, and Safari on a Mac. */
@@ -145,38 +139,14 @@ export function SubacPractice() {
   /** Ends the running recognition on purpose: nothing it heard or didn't hear is acted on. */
   const cancelRef = useRef<(() => void) | null>(null);
   /**
-   * On iPhone and iPad, the microphone held open for the whole session.
-   * Once the microphone has been used, the qari's audio interrupts it and
-   * it comes back recording silence: the first turn is heard, the next is
-   * not. With it held open, the sound stays set for recording and the
-   * qari plays alongside it rather than interrupting it. Where Safari
-   * lets a page say so, the sound is also set to play and record.
+   * On iPhone and iPad the qari plays through Web Audio, not the <audio>
+   * element: after the element has played, Safari's speech recognition
+   * hears nothing the next time it starts. The element stays as the
+   * fallback where Web Audio can't play.
    */
-  const micRef = useRef<MediaStream | null>(null);
-  const wantMic = useRef(false);
-  const holdMic = () => {
-    if (!webkitOnly() || typeof navigator === "undefined") return;
-    wantMic.current = true;
-    soundFor("play-and-record");
-    if (micRef.current?.getAudioTracks().some((t) => t.readyState === "live")) return;
-    micRef.current?.getTracks().forEach((t) => t.stop());
-    micRef.current = null;
-    if (!navigator.mediaDevices?.getUserMedia) return;
-    navigator.mediaDevices
-      .getUserMedia({ audio: true })
-      .then((stream) => {
-        if (live.current && wantMic.current && !micRef.current) micRef.current = stream;
-        else stream.getTracks().forEach((t) => t.stop());
-      })
-      .catch(() => {});
-  };
-  const releaseMic = () => {
-    if (!wantMic.current && !micRef.current) return;
-    wantMic.current = false;
-    micRef.current?.getTracks().forEach((t) => t.stop());
-    micRef.current = null;
-    soundFor("auto");
-  };
+  const player = useRef<QariPlayer | null>(null);
+  /** How the qari was last played, for the details line. */
+  const qariVia = useRef("");
   /** The student's turn has just come round: open the microphone without a tap. */
   const autoListen = useRef(false);
   const timers = useRef<number[]>([]);
@@ -199,8 +169,8 @@ export function SubacPractice() {
       .catch(() => setLoadError(tr("Could not load the Quran text. Check your connection.")));
     return () => {
       live.current = false;
-      micRef.current?.getTracks().forEach((t) => t.stop());
-      micRef.current = null;
+      player.current?.close();
+      player.current = null;
       timers.current.forEach((t) => window.clearTimeout(t));
       rec.current?.abort();
       audio.current?.pause();
@@ -226,21 +196,28 @@ export function SubacPractice() {
   /* ── The qari ── */
   const play = useCallback(
     ([s, a]: Place, then: () => void) => {
-      const el = audio.current ?? (audio.current = new Audio());
       const urls = getAudioSources(qari, s, a);
-      let i = 0;
       setQariFailed(false);
-      const tryNext = () => {
-        if (i >= urls.length) {
-          setQariFailed(true);
-          return;
-        }
-        el.src = urls[i++];
-        el.onended = () => live.current && then();
-        el.onerror = tryNext;
-        el.play().catch(tryNext);
+      const withElement = () => {
+        qariVia.current = "player";
+        const el = audio.current ?? (audio.current = new Audio());
+        let i = 0;
+        const tryNext = () => {
+          if (i >= urls.length) {
+            setQariFailed(true);
+            return;
+          }
+          el.src = urls[i++];
+          el.onended = () => live.current && then();
+          el.onerror = tryNext;
+          el.play().catch(tryNext);
+        };
+        tryNext();
       };
-      tryNext();
+      const p = player.current;
+      if (!p) return withElement();
+      qariVia.current = "web audio";
+      p.play(urls, () => live.current && then()).catch(() => live.current && withElement());
     },
     [qari]
   );
@@ -250,7 +227,7 @@ export function SubacPractice() {
       clearTimers();
       if (i >= seq.length) {
         audio.current?.pause();
-        releaseMic();
+        player.current?.stop();
         setPhase("done");
         setBurst((b) => b + 1);
         return;
@@ -260,6 +237,10 @@ export function SubacPractice() {
       setPeek(false);
       setHeardSoFar("");
       setNotice("");
+      // Fetch the sound of this ayah and the next two while this one goes on,
+      // so the qari starts without waiting (the student's too, for a replay).
+      const p = player.current;
+      if (p) for (const at of seq.slice(i, i + 3)) p.load(getAudioSources(qari, at[0], at[1])).catch(() => {});
       // A new surah opens with the qari reciting the Bismillah, whoever's turn it is.
       if (!bismillahDone && opensWithBismillah(seq[i])) {
         setStep("bismillah");
@@ -274,13 +255,18 @@ export function SubacPractice() {
         setStep(canHear ? "ready" : "self");
       }
     },
-    [seq, first, play, canHear]
+    [seq, first, play, canHear, qari]
   );
 
   const start = () => {
     // Made here, in the tap, so a phone lets it play from now on.
     if (!audio.current) audio.current = new Audio();
-    holdMic();
+    if (webkitOnly() && webAudioAvailable() && !player.current) {
+      try {
+        player.current = new QariPlayer();
+      } catch {}
+    }
+    player.current?.unlock();
     try {
       localStorage.setItem(SETUP_KEY, JSON.stringify({ choice, first, qariId }));
     } catch {}
@@ -291,9 +277,9 @@ export function SubacPractice() {
 
   const stop = () => {
     clearTimers();
-    releaseMic();
     cancelRef.current?.();
     audio.current?.pause();
+    player.current?.stop();
     setPhase("setup");
   };
 
@@ -325,8 +311,6 @@ export function SubacPractice() {
   const listen = (carry = "", restarts = 0, retry = 0) => {
     const Rec = recognitionClass();
     if (!Rec) return;
-    // If iPad let go of the held microphone (a call, another app), take it again.
-    if (wantMic.current) holdMic();
     // Safari runs one recognition at a time; one not quite finished makes
     // the next end at once, having heard nothing. Close it first, give it a
     // moment, then start.
@@ -338,6 +322,7 @@ export function SubacPractice() {
     }
     // Let go of the qari's audio first: on an iPhone or iPad, a page still
     // holding its player can leave the microphone with nothing to hear.
+    player.current?.stop();
     const el = audio.current;
     if (el) {
       el.pause();
@@ -366,6 +351,9 @@ export function SubacPractice() {
     let failed = "";
     let ended = false;
     let stoppedByUs = false;
+    // Which of recognition's signs it gave: the microphone started, it
+    // picked up sound, it picked up speech.
+    const signs: string[] = [];
     cancelRef.current = () => {
       ended = true;
       window.clearTimeout(silence);
@@ -417,9 +405,15 @@ export function SubacPractice() {
         }
         setNotice(failed ? whyFailed(failed) : tr("I didn't hear anything. Tap the microphone and recite again."));
         setDetails(
-          `${failed || "no error"} · ${((Date.now() - startedAt) / 1000).toFixed(1)} s · ${webkitOnly() ? "safari" : "chrome"} · mic ${
-            micRef.current?.getAudioTracks().some((t) => t.readyState === "live") ? "held" : "not held"
-          }`
+          [
+            failed || "no error",
+            `${((Date.now() - startedAt) / 1000).toFixed(1)} s`,
+            webkitOnly() ? "safari" : "chrome",
+            `got: ${signs.join(" ") || "nothing"}`,
+            qariVia.current ? `qari: ${qariVia.current}` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")
         );
         setStuck(true);
         setStep("ready");
@@ -442,6 +436,9 @@ export function SubacPractice() {
     r.onerror = (e) => {
       failed = e.error;
     };
+    r.onaudiostart = () => signs.push("mic");
+    r.onsoundstart = () => signs.push("sound");
+    r.onspeechstart = () => signs.push("speech");
     r.onend = finish;
     setStep("listening");
     try {
