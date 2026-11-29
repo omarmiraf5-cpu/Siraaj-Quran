@@ -8,7 +8,7 @@ import { JUZ_STARTS } from "@/data/juz-index";
 import { RUB_STARTS } from "@/data/hizb-quarters";
 import { RECITERS, getAudioSources } from "@/lib/recitation";
 import { QariPlayer, relayed, webAudioAvailable } from "@/lib/qariAudio";
-import { MicRecorder, quranVoice, voiceCheckPossible, voiceModelDownloaded, VOICE_MB, type Heard, type VoiceState } from "@/lib/quranVoice";
+import { MicRecorder, quranVoice, voiceCheckPossible, voiceModelDownloaded, VOICE_MB, type Heard, type Verified, type VoiceState } from "@/lib/quranVoice";
 import { pageOfPosition } from "@/lib/mushafPlan";
 import { QcfMushafPage, useCarriedWords, usePageLayout } from "@/components/QcfMushafPage";
 import {
@@ -138,14 +138,14 @@ const AUTO_LISTEN_WEBKIT_MS = 1200;
 /** With the Qur'an model the microphone is already open: listening starts almost at once, so a quick start isn't cut off. */
 const AUTO_LISTEN_MODEL_MS = 150;
 /** How long "MashaAllah" shows before the qari carries on. */
-const RIGHT_MS = 500;
+const RIGHT_MS = 300;
 /**
  * A pause this long in the student's recitation, and the recording so far
  * is checked in the background: if the whole ayah is there, the turn ends
  * at once rather than after SILENCE_MS. A pause mid-ayah checks as
  * incomplete, and the student still has the full SILENCE_MS to carry on.
  */
-const PAUSE_MS = 600;
+const PAUSE_MS = 400;
 /** How long a wrong ayah stays on screen, its missed words in red, before the qari recites it. */
 const CORRECT_MS = 3000;
 
@@ -188,6 +188,8 @@ export function SubacPractice() {
   /** The microphone's loudness while the student recites, for the meter (kept out of state: it changes 12 times a second). */
   const level = useRef(0);
   const mic = useRef<MicRecorder | null>(null);
+  /** Prepares the reference for the student's current or next ayah (set each render, called when the model becomes ready). */
+  const prepareNext = useRef<() => void>(() => {});
   const [results, setResults] = useState<Record<number, Result>>({});
   const [burst, setBurst] = useState(0);
 
@@ -224,6 +226,7 @@ export function SubacPractice() {
     const sync = () => {
       setVoiceState(voice.state);
       setVoiceProgress(voice.progress);
+      if (voice.state === "ready") prepareNext.current();
       // The model couldn't load here: the device's own recognition, from
       // the next turn on (or checking yourself, where there is none).
       if (voice.state === "failed" && engineRef.current === "model") {
@@ -325,6 +328,38 @@ export function SubacPractice() {
     [qari]
   );
 
+  /**
+   * Each of the student's ayahs, written out by the model from the qari's
+   * recording of it, ahead of time (while the qari recites the ayah before):
+   * the reference the student's recitation is checked against in one pass.
+   * Kept only when it matches the Mushaf text.
+   */
+  const references = useRef(new Map<string, { text: string; secs: number }>());
+  const preparing = useRef(new Set<string>());
+  const prepareReference = (at: Place | undefined) => {
+    const p = player.current;
+    const voice = quranVoice();
+    if (!at || !p || engineRef.current !== "model" || voice.state !== "ready") return;
+    const key = `${at[0]}:${at[1]}`;
+    if (references.current.has(key) || preparing.current.has(key)) return;
+    preparing.current.add(key);
+    p.mono16k(getAudioSources(qari, at[0], at[1]))
+      .then((pcm) => {
+        const secs = pcm.length / 16000;
+        return voice.prepare(key, pcm).then((h) => {
+          if (checkAyah(textAt(at), h.text, { strict: true }).right) references.current.set(key, { text: h.text, secs });
+        });
+      })
+      .catch(() => {})
+      .finally(() => preparing.current.delete(key));
+  };
+
+  prepareNext.current = () => {
+    if (phase !== "running") return;
+    const next = seq.findIndex((_, j) => j >= idx && whoRecites(j, first) === "student");
+    if (next >= 0) prepareReference(seq[next]);
+  };
+
   const goTo = useCallback(
     (i: number, bismillahDone = false) => {
       clearTimers();
@@ -345,6 +380,9 @@ export function SubacPractice() {
       // so the qari starts without waiting (the student's too, for a replay).
       const p = player.current;
       if (p) for (const at of seq.slice(i, i + 3)) p.load(getAudioSources(qari, at[0], at[1])).catch(() => {});
+      // The student's next ayah: its reference, written out while the qari recites.
+      const next = seq.findIndex((_, j) => j >= i && whoRecites(j, first) === "student");
+      if (next >= 0) prepareReference(seq[next]);
       // A new surah opens with the qari reciting the Bismillah, whoever's turn it is.
       if (!bismillahDone && opensWithBismillah(seq[i])) {
         setStep("bismillah");
@@ -359,7 +397,7 @@ export function SubacPractice() {
         setStep(canHear ? "ready" : "self");
       }
     },
-    [seq, first, play, canHear, qari]
+    [seq, first, play, canHear, qari, textAt]
   );
 
   const start = () => {
@@ -605,11 +643,15 @@ export function SubacPractice() {
     const startedAt = Date.now();
     const voice = quranVoice();
     const expected = textAt(place);
+    const key = `${place[0]}:${place[1]}`;
+    if (!references.current.has(key)) prepareReference(place);
     // Checks taken at pauses: the latest, and one whose result ended the turn.
     let ended = false;
     let checking = false;
     let latest: { version: number; heard: Promise<Heard> } | null = null;
     let complete: Heard | null = null;
+    // The last one-pass check, and the recording it checked (its version).
+    let verified: { version: number; result: Promise<Verified | null> } | null = null;
     const take = m.record({
       quietMs: SILENCE_MS,
       noVoiceMs: 8000,
@@ -620,6 +662,35 @@ export function SubacPractice() {
         if (ended || checking || voice.state !== "ready") return;
         const snap = take.snapshot();
         if (!snap) return;
+        const reference = references.current.get(key);
+        if (reference) {
+          // Too short yet to be the whole ayah: leave the model free.
+          if (snap.audio.length / 16000 < reference.secs * 0.5) return;
+          checking = true;
+          const result = voice.verify(key, snap.audio).catch(() => null);
+          verified = { version: snap.version, result };
+          result
+            .then((v) => {
+              if (ended || !live.current) return;
+              if (v?.match) {
+                // The whole ayah, exactly: no need to wait out the silence.
+                complete = { text: reference.text, ms: v.ms };
+                take.finish();
+              } else if (v && (v.from < 0.3 || v.misses <= 3)) {
+                // Not the reference from early on (a different ayah, or a
+                // wrong start), or only a piece or two off (perhaps misheard):
+                // write it out now, so that if this was the end, the answer is
+                // ready when the silence runs out. Parting from it only near
+                // the end is an ayah not yet finished: leave the model free.
+                latest = { version: snap.version, heard: voice.hear(snap.audio) };
+              }
+            })
+            .catch(() => {})
+            .finally(() => {
+              checking = false;
+            });
+          return;
+        }
         checking = true;
         const mine = { version: snap.version, heard: voice.hear(snap.audio) };
         latest = mine;
@@ -656,10 +727,19 @@ export function SubacPractice() {
         setSecondLook(false);
         // Checked already: at the pause that ended the turn, or at the last
         // pause, if nothing has been said since.
-        const ready: Heard | null = complete;
+        let ready: Heard | null = complete;
         const fresh = latest as { version: number; heard: Promise<Heard> } | null;
         if (!ready) setStep("checking");
         try {
+          // The reference in one pass first; writing it out only if that doesn't confirm it.
+          const reference = references.current.get(key);
+          if (!ready && reference) {
+            // Nothing said since the last pause's check: its answer stands.
+            const last = verified as { version: number; result: Promise<Verified | null> } | null;
+            const v = last && last.version === t.version ? await last.result : await voice.verify(key, t.audio).catch(() => null);
+            if (!live.current) return;
+            if (v?.match) ready = { text: reference.text, ms: v.ms };
+          }
           const h = ready ?? (fresh && fresh.version === t.version ? await fresh.heard.catch(() => voice.hear(t.audio)) : await voice.hear(t.audio));
           if (!live.current) return;
           let text = h.text;

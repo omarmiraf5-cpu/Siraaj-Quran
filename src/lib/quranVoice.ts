@@ -25,6 +25,15 @@ export interface Heard {
   /** How long the model took, in milliseconds. */
   ms: number;
 }
+export interface Verified {
+  /** Whether the recording says exactly the ayah's reference; null when there's no reference to check against. */
+  match: boolean | null;
+  /** How many word pieces differ from the reference. */
+  misses: number;
+  /** Where, as a share of the way through, it first differs (1: nowhere). */
+  from: number;
+  ms: number;
+}
 
 type AudioContextClass = new () => AudioContext;
 function audioContextClass(): AudioContextClass | null {
@@ -72,7 +81,7 @@ class QuranVoice {
   private next = 1;
   private waiting = new Map<
     number,
-    { resolve: (h: Heard) => void; reject: (e: Error) => void }
+    { resolve: (answer: never) => void; reject: (e: Error) => void }
   >();
   private listeners = new Set<() => void>();
   /** Requests go to the worker one at a time: the model runs one at once. */
@@ -128,49 +137,70 @@ class QuranVoice {
         this.changed();
       } else if (data.type === "failed") {
         this.fail(data.message);
-      } else if (data.type === "heard" || data.type === "error") {
+      } else if (
+        data.type === "heard" ||
+        data.type === "verified" ||
+        data.type === "error"
+      ) {
         const wait = this.waiting.get(data.id);
         this.waiting.delete(data.id);
         if (data.type === "heard")
-          wait?.resolve({ text: data.text, ms: data.ms });
+          wait?.resolve({ text: data.text, ms: data.ms } as never);
+        else if (data.type === "verified")
+          wait?.resolve({
+            match: data.match,
+            misses: data.misses ?? 0,
+            from: data.from ?? 1,
+            ms: data.ms,
+          } as never);
         else wait?.reject(new Error(data.message));
       }
     };
     w.postMessage({ type: "load" });
   }
 
-  /** The last recording, listened to once more with a little chance in the decoding (`temperature`). */
-  again(temperature: number): Promise<Heard> {
-    if (this.state === "failed" || !this.worker)
-      return Promise.reject(
-        new Error(this.failure || `not loaded (${this.state})`)
-      );
-    return this.inTurn(
-      () =>
-        new Promise<Heard>((resolve, reject) => {
-          if (!this.worker)
-            return reject(new Error(this.failure || `not loaded (${this.state})`));
-          const id = this.next++;
-          this.waiting.set(id, { resolve, reject });
-          this.worker.postMessage({ type: "again", id, temperature });
-        })
-    );
-  }
-
-  /** What the model hears in 16 kHz mono audio. Waits for the model if it's still loading. */
-  hear(audio: Float32Array): Promise<Heard> {
+  /** Sends one request when the worker is free, and waits for its answer. */
+  private ask<T>(
+    message: Record<string, unknown>,
+    transfer: Transferable[] = []
+  ): Promise<T> {
     if (this.state === "failed") return Promise.reject(new Error(this.failure));
     this.load();
     return this.inTurn(
       () =>
-        new Promise<Heard>((resolve, reject) => {
+        new Promise<T>((resolve, reject) => {
           if (!this.worker)
-            return reject(new Error(this.failure || `not loaded (${this.state})`));
+            return reject(
+              new Error(this.failure || `not loaded (${this.state})`)
+            );
           const id = this.next++;
-          this.waiting.set(id, { resolve, reject });
-          this.worker.postMessage({ type: "hear", id, audio }, [audio.buffer]);
+          this.waiting.set(id, {
+            resolve: resolve as (answer: never) => void,
+            reject,
+          });
+          this.worker.postMessage({ ...message, id }, transfer);
         })
     );
+  }
+
+  /** The last recording, listened to once more with a little chance in the decoding (`temperature`). */
+  again(temperature: number): Promise<Heard> {
+    return this.ask<Heard>({ type: "again", temperature });
+  }
+
+  /** What the model hears in 16 kHz mono audio, written out. Waits for the model if it's still loading. The audio is handed over. */
+  hear(audio: Float32Array): Promise<Heard> {
+    return this.ask<Heard>({ type: "hear", audio }, [audio.buffer]);
+  }
+
+  /** Writes out the qari's recitation of an ayah and keeps it as that ayah's reference, under `key`. */
+  prepare(key: string, audio: Float32Array): Promise<Heard> {
+    return this.ask<Heard>({ type: "prepare", key, audio }, [audio.buffer]);
+  }
+
+  /** Whether a recording says exactly the ayah's reference, checked in one pass. The audio is copied, not handed over. */
+  verify(key: string, audio: Float32Array): Promise<Verified> {
+    return this.ask<Verified>({ type: "verify", key, audio });
   }
 }
 
@@ -211,7 +241,7 @@ export interface Recording {
 }
 
 /** Averages the samples each 16 kHz sample spans: a low-pass and a resample in one. */
-function to16k(input: Float32Array, rate: number): Float32Array {
+export function to16k(input: Float32Array, rate: number): Float32Array {
   if (rate === 16000) return input;
   const ratio = rate / 16000;
   const n = Math.floor(input.length / ratio);

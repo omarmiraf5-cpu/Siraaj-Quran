@@ -1,3 +1,5 @@
+import { to16k } from "@/lib/quranVoice";
+
 /**
  * The qari played through the Web Audio API instead of an <audio> element.
  *
@@ -173,6 +175,17 @@ export class QariPlayer {
     // once it should have.
     window.clearTimeout(this.guard);
     this.guard = window.setTimeout(done, (length + 4) * 1000);
+  }
+
+  /** The ayah's recording as the model reads it: its sound only, one channel, 16 kHz. */
+  async mono16k(urls: string[]): Promise<Float32Array> {
+    const buffer = await this.load(urls);
+    const [from, length] = soundSpan(buffer);
+    const rate = buffer.sampleRate;
+    const data = buffer
+      .getChannelData(0)
+      .subarray(Math.floor(from * rate), Math.floor((from + length) * rate));
+    return to16k(data, rate);
   }
 
   stop() {
