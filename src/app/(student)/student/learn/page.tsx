@@ -6,6 +6,7 @@ import { getAllTajweedRules } from "@/lib/tajweed-rules";
 import { StudentPageHeader } from "@/components/student-ui";
 import { IconArrow } from "@/components/icons";
 import { useLanguage } from "@/components/LanguageProvider";
+import { useSamplePortal } from "@/hooks/useSamplePortal";
 
 // The three things to study that are not the Mushaf itself. They were going to
 // be three more tabs, which would have made seven along the bottom of a phone;
@@ -40,8 +41,21 @@ const SHELF = [
   },
 ];
 
+// Subac, on the shelf in the sample portal only for now.
+const SUBAC = {
+  href: "/student/subac",
+  gradient: "student-gradient-teal",
+  icon: "🎙️",
+  title: "Subac",
+  arabic: "التَّسْمِيعُ",
+  sub: "Take turns with the qari: he recites an ayah, you recite the next.",
+  count: { text: "New", count: 0 },
+};
+
 export default function StudentLearnPage() {
   const { tr, language } = useLanguage();
+  const sample = useSamplePortal();
+  const shelf = sample ? [SUBAC, ...SHELF] : SHELF;
   return (
     <div className="px-4 pt-4 pb-4 space-y-4">
       <StudentPageHeader
@@ -52,7 +66,7 @@ export default function StudentLearnPage() {
       />
 
       <div className="space-y-3">
-        {SHELF.map((item, i) => (
+        {shelf.map((item, i) => (
           <a
             key={item.href}
             href={item.href}
