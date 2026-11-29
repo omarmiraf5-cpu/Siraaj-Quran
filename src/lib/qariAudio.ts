@@ -13,6 +13,11 @@
 
 type Ctx = AudioContext;
 
+/** An ayah file through this site: for players that can't load it from its own server. */
+export function relayed(url: string): string {
+  return `/api/qari-audio?u=${encodeURIComponent(url)}`;
+}
+
 export function webAudioAvailable(): boolean {
   if (typeof window === "undefined") return false;
   const w = window as unknown as {
@@ -80,8 +85,8 @@ export class QariPlayer {
   private async fetchFirst(urls: string[]): Promise<AudioBuffer> {
     for (const url of urls) {
       const host = new URL(url).hostname;
-      const relayed = `/api/qari-audio?u=${encodeURIComponent(url)}`;
-      const ways = this.direct.get(host) === false ? [relayed] : [url, relayed];
+      const through = relayed(url);
+      const ways = this.direct.get(host) === false ? [through] : [url, through];
       for (const via of ways) {
         try {
           const r = await fetch(via).catch((e) => {

@@ -14,6 +14,9 @@ import { RUB_STARTS } from "@/data/hizb-quarters";
  * order, loosely (a letter or two may differ), allowing for the recogniser
  * to split one word in two or run two together.
  *
+ * What was heard comes from the Qur'an voice model (lib/quranVoice.ts) or,
+ * where that can't run, the device's dictation.
+ *
  * It checks memorization: the right words in the right order. It cannot
  * judge tajweed, and the screen never claims to.
  */
@@ -87,7 +90,7 @@ export interface Check {
  * match loosely, or match two heard words run together, or two of its words
  * may match one heard word.
  */
-export function checkAyah(ayahText: string, heardText: string): Check {
+export function checkAyah(ayahText: string, heardText: string, opts: { strict?: boolean } = {}): Check {
   const shown = ayahWords(ayahText);
   const exp = shown.map((w, i) => ({ ...w, i })).filter((w) => w.bare);
   const got = heardText.split(/\s+/).map(skeleton).filter(Boolean);
@@ -141,12 +144,18 @@ export function checkAyah(ayahText: string, heardText: string): Check {
   }
   const heard = matched.size;
   // A long ayah may lose a word or two to the recogniser; a short one may not.
-  const allowance = n >= 6 ? Math.floor(n * 0.15) : 0;
+  // `strict` is for the Qur'an model, which mishears far less than a
+  // phone's dictation: one word in fifteen, and the ayah's last word must
+  // be there (stopping short is the commonest slip). Tried on six qaris'
+  // recitations, the model missed only the odd word mid-way through a
+  // long ayah, never the last.
+  const allowance = opts.strict ? Math.floor(n / 15) : n >= 6 ? Math.floor(n * 0.15) : 0;
+  const endHeard = !opts.strict || n === 0 || matched.has(exp[n - 1].i);
   return {
     words: shown.map((w, i) => ({ shown: w.shown, state: !w.bare ? "mark" : matched.has(i) ? "heard" : "missed" })),
     heard,
     total: n,
-    right: n > 0 && n - heard <= allowance,
+    right: n > 0 && n - heard <= allowance && endHeard,
     offTrack: n > 0 && heard / n < 0.3,
   };
 }

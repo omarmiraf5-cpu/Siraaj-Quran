@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useRecordVisit } from "@/hooks/useRecordVisit";
@@ -72,6 +73,13 @@ function StudentTabBar() {
 
 export default function StudentLayout({ children }: { children: React.ReactNode }) {
   useRecordVisit();
+  // The subac page is served cross-origin isolated, for its voice checker
+  // (next.config.ts). A page reached from it by a tab keeps that, and would
+  // have pictures from other sites refused, so it is loaded afresh.
+  const pathname = usePathname();
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.crossOriginIsolated && !pathname.startsWith("/student/subac")) window.location.reload();
+  }, [pathname]);
   // A student's pages are for a student's login only, and a login that has
   // run out goes back to the PIN pad rather than to sample pages.
   const { blocked } = useSignInGuard();

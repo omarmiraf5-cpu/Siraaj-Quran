@@ -7,7 +7,8 @@ import { HIZB_STARTS, SURAHS, TOTAL_PAGES } from "@/data/mushaf-index";
 import { JUZ_STARTS } from "@/data/juz-index";
 import { RUB_STARTS } from "@/data/hizb-quarters";
 import { RECITERS, getAudioSources } from "@/lib/recitation";
-import { QariPlayer, webAudioAvailable } from "@/lib/qariAudio";
+import { QariPlayer, relayed, webAudioAvailable } from "@/lib/qariAudio";
+import { MicRecorder, quranVoice, voiceCheckPossible, voiceModelDownloaded, VOICE_MB, type VoiceState } from "@/lib/quranVoice";
 import { pageOfPosition } from "@/lib/mushafPlan";
 import { QcfMushafPage, useCarriedWords, usePageLayout } from "@/components/QcfMushafPage";
 import {
@@ -27,14 +28,18 @@ import {
  * Subac: the qari recites an ayah, the student recites the next, in turns,
  * through a surah, a juz, a hizb, a quarter or a run of pages, across surahs
  * where the range crosses them (the qari opens each new surah with the
- * Bismillah). The student's ayahs are heard by the phone's own speech
- * recognition and checked word by word against the Mushaf text
- * (lib/subac.ts). Where the browser has no speech recognition, the student
- * checks themselves against the text instead.
+ * Bismillah). The student's ayah is recorded and written out by a speech
+ * model trained on Qur'an recitation, running on the device
+ * (lib/quranVoice.ts), then checked word by word against the Mushaf text
+ * (lib/subac.ts). Where the model can't run, the device's own speech
+ * recognition hears it instead; where there is neither, the student checks
+ * themselves against the text.
  */
 
 type Who = "qari" | "student";
-type Step = "bismillah" | "qari" | "ready" | "listening" | "checked" | "replay" | "self";
+type Step = "bismillah" | "qari" | "ready" | "listening" | "checking" | "checked" | "replay" | "self";
+/** What hears the student: the Qur'an model on the device, or the device's own dictation. */
+type Engine = "model" | "dictation";
 interface Result {
   right: boolean;
   tries: number;
@@ -156,6 +161,17 @@ export function SubacPractice() {
   const [stuck, setStuck] = useState(false);
   /** How the last failed listen failed, in a line small enough to send in a screenshot. */
   const [details, setDetails] = useState("");
+  const [engine, setEngine] = useState<Engine | null>(null);
+  const engineRef = useRef<Engine | null>(null);
+  const [voiceState, setVoiceState] = useState<VoiceState>("idle");
+  const [voiceProgress, setVoiceProgress] = useState(0);
+  /** Whether the model is already on this device (no download to start). */
+  const [downloaded, setDownloaded] = useState<boolean | null>(null);
+  /** How long the model took over the last ayah, shown small under the result. */
+  const [checkedIn, setCheckedIn] = useState("");
+  /** The microphone's loudness while the student recites, for the meter (kept out of state: it changes 12 times a second). */
+  const level = useRef(0);
+  const mic = useRef<MicRecorder | null>(null);
   const [results, setResults] = useState<Record<number, Result>>({});
   const [burst, setBurst] = useState(0);
 
@@ -184,7 +200,33 @@ export function SubacPractice() {
     // Set here as well as in useRef: React may mount a page, unmount it and
     // mount it again, and the unmount below turns this off.
     live.current = true;
-    setCanHear(recognitionClass() !== null);
+    const eng: Engine | null = voiceCheckPossible() ? "model" : recognitionClass() ? "dictation" : null;
+    engineRef.current = eng;
+    setEngine(eng);
+    setCanHear(eng !== null);
+    const voice = quranVoice();
+    const sync = () => {
+      setVoiceState(voice.state);
+      setVoiceProgress(voice.progress);
+      // The model couldn't load here: the device's own recognition, from
+      // the next turn on (or checking yourself, where there is none).
+      if (voice.state === "failed" && engineRef.current === "model") {
+        const fallback: Engine | null = recognitionClass() ? "dictation" : null;
+        engineRef.current = fallback;
+        setEngine(fallback);
+        setCanHear(fallback !== null);
+        mic.current?.close();
+      }
+    };
+    const unsubscribe = voice.subscribe(sync);
+    sync();
+    // Already on this device: load it now, so the first check is quick.
+    if (eng === "model")
+      voiceModelDownloaded().then((d) => {
+        if (!live.current) return;
+        setDownloaded(d);
+        if (d) voice.load();
+      });
     try {
       const saved = JSON.parse(localStorage.getItem(SETUP_KEY) ?? "null");
       if (saved?.choice) setChoice({ ...DEFAULT_CHOICE, ...saved.choice });
@@ -197,6 +239,9 @@ export function SubacPractice() {
       .catch(() => setLoadError(tr("Could not load the Quran text. Check your connection.")));
     return () => {
       live.current = false;
+      unsubscribe();
+      mic.current?.dispose();
+      mic.current = null;
       player.current?.close();
       player.current = null;
       timers.current.forEach((t) => window.clearTimeout(t));
@@ -235,7 +280,9 @@ export function SubacPractice() {
             setQariFailed(true);
             return;
           }
-          el.src = urls[i++];
+          // Through this site: the page is cross-origin isolated, and the
+          // element may not load audio from a site that hasn't agreed to it.
+          el.src = relayed(urls[i++]);
           el.onended = () => live.current && then();
           el.onerror = tryNext;
           el.play().catch(tryNext);
@@ -268,6 +315,7 @@ export function SubacPractice() {
       if (i >= seq.length) {
         audio.current?.pause();
         player.current?.stop();
+        mic.current?.close();
         setPhase("done");
         setBurst((b) => b + 1);
         return;
@@ -301,12 +349,19 @@ export function SubacPractice() {
   const start = () => {
     // Made here, in the tap, so a phone lets it play from now on.
     if (!audio.current) audio.current = new Audio();
-    if (webkitOnly() && webAudioAvailable() && !player.current) {
+    if (webAudioAvailable() && !player.current) {
       try {
         player.current = new QariPlayer();
       } catch {}
     }
     player.current?.unlock();
+    // The Qur'an model: start loading it, and ask for the microphone now,
+    // in the tap, rather than in the middle of the first turn.
+    if (engineRef.current === "model") {
+      quranVoice().load();
+      if (!mic.current) mic.current = new MicRecorder();
+      void mic.current.prepare();
+    }
     try {
       localStorage.setItem(SETUP_KEY, JSON.stringify({ choice, first, qariId }));
     } catch {}
@@ -320,6 +375,7 @@ export function SubacPractice() {
     cancelRef.current?.();
     audio.current?.pause();
     player.current?.stop();
+    mic.current?.close();
     setPhase("setup");
   };
 
@@ -327,8 +383,8 @@ export function SubacPractice() {
     setResults((all) => ({ ...all, [i]: patch(all[i] ?? { right: false, tries: 0, helped: false, missed: [] }) }));
 
   /* ── The student's turn ── */
-  const judge = (heard: string) => {
-    const c = checkAyah(textAt(place), heard);
+  const judge = (heard: string, strict = false) => {
+    const c = checkAyah(textAt(place), heard, { strict });
     setCheck(c);
     setStep("checked");
     record(idx, (r) => ({
@@ -349,6 +405,7 @@ export function SubacPractice() {
    * in the middle of the ayah; listening picks up again from there.
    */
   const listen = (carry = "", restarts = 0, retry = 0, note = "") => {
+    if (engineRef.current === "model") return listenForModel(note);
     const Rec = recognitionClass();
     if (!Rec) return;
     // A tap on the microphone while a retry waits: this is the retry.
@@ -511,6 +568,63 @@ export function SubacPractice() {
     }
   };
 
+  /**
+   * The student's turn with the Qur'an model: record until they have been
+   * quiet for SILENCE_MS after reciting, then have the model write out what
+   * it heard, and check that.
+   */
+  const listenForModel = (note = "") => {
+    clearTimers();
+    player.current?.stop();
+    audio.current?.pause();
+    const m = mic.current ?? (mic.current = new MicRecorder());
+    setNotice(note);
+    setDetails("");
+    setStuck(false);
+    setHeardSoFar("");
+    setCheckedIn("");
+    level.current = 0;
+    setStep("listening");
+    const startedAt = Date.now();
+    const take = m.record({ quietMs: SILENCE_MS, noVoiceMs: 8000, maxMs: 180000, onLevel: (l) => (level.current = l) });
+    stopRef.current = take.finish;
+    cancelRef.current = take.cancel;
+    const giveUp = (message: string, why: string) => {
+      setNotice(message);
+      setDetails([`model`, why, `${((Date.now() - startedAt) / 1000).toFixed(1)} s`, deviceLabel()].join(" · "));
+      setStuck(true);
+      setStep("ready");
+    };
+    take.done
+      .then(async (t) => {
+        stopRef.current = null;
+        cancelRef.current = null;
+        if (!t || !live.current) return; // Stopped, or "check myself".
+        if (!t.spoke) return giveUp(tr("I didn't hear anything. Tap the microphone and recite again."), t.gotSound ? "only quiet" : "no sound from the microphone");
+        setStep("checking");
+        try {
+          const h = await quranVoice().hear(t.audio);
+          if (!live.current) return;
+          setCheckedIn(tr("Checked on this device in {secs} s", { secs: (h.ms / 1000).toFixed(1) }));
+          judge(h.text, true);
+        } catch (e) {
+          if (!live.current) return;
+          // The model couldn't run here: the device's own recognition from now on.
+          if (recognitionClass()) {
+            engineRef.current = "dictation";
+            setEngine("dictation");
+          }
+          giveUp(tr("The Qur'an checker couldn't run on this device, so its own speech recognition is used instead. Tap the microphone and recite again."), `failed: ${(e as Error).message}`.slice(0, 120));
+        }
+      })
+      .catch((e: Error) => {
+        stopRef.current = null;
+        cancelRef.current = null;
+        if (!live.current) return;
+        giveUp(whyFailed(e.name === "NotAllowedError" ? "not-allowed" : e.name === "NotFoundError" ? "audio-capture" : ""), `microphone: ${e.name || e.message}`);
+      });
+  };
+
   const finished = () => (stopRef.current ? stopRef.current() : rec.current?.stop());
 
   /** Why the phone's speech recognition gave up, and what to do about it. */
@@ -554,7 +668,8 @@ export function SubacPractice() {
   useEffect(() => {
     if (phase !== "running" || step !== "ready" || !autoListen.current) return;
     autoListen.current = false;
-    const t = window.setTimeout(() => live.current && listen(), webkitOnly() ? AUTO_LISTEN_WEBKIT_MS : AUTO_LISTEN_MS);
+    const wait = engineRef.current === "dictation" && webkitOnly() ? AUTO_LISTEN_WEBKIT_MS : AUTO_LISTEN_MS;
+    const t = window.setTimeout(() => live.current && listen(), wait);
     return () => window.clearTimeout(t);
   }, [phase, step, idx]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -607,7 +722,7 @@ export function SubacPractice() {
       if (i < idx) return undefined;
       if (i > idx) return "hidden";
       if (step === "bismillah") return "hidden";
-      if (step === "ready" || step === "listening" || step === "self") return peek ? undefined : "turn";
+      if (step === "ready" || step === "listening" || step === "checking" || step === "self") return peek ? undefined : "turn";
       return undefined;
     },
     [position, range, idx, step, peek]
@@ -832,6 +947,12 @@ export function SubacPractice() {
               ? tr("This browser can't hear you, so you'll check yourself against the text. For voice checking, use Chrome, Edge or Safari.")
               : tr("Recite clearly, close to the phone. It checks your words, not your tajweed.")}
           </p>
+          {engine === "model" && (
+            <p className="text-[12px] text-ink-muted leading-snug">
+              🔒 {tr("Voice check: a model trained on Qur'an recitation, running on this device. Your voice never leaves it.")}
+              {downloaded === false && ` ${tr("The first time, it downloads about {mb} MB.", { mb: VOICE_MB })}`}
+            </p>
+          )}
           <button type="button" disabled={!quran || seq.length === 0} onClick={start} className="btn btn-primary w-full text-[16px] min-h-12">
             {tr("Start subac")}
           </button>
@@ -912,6 +1033,9 @@ export function SubacPractice() {
           <div className="min-w-0">
             <p className="page-title text-[18px]">{where(place)}</p>
             <p className="text-[13px] text-ink-muted">{tr("Ayah {n} of {total}", { n: idx + 1, total: seq.length })}</p>
+            {engine === "model" && voiceState === "loading" && (
+              <p className="text-[12px] text-ink-muted tabular-nums">{tr("Getting the Qur'an checker ready… {percent}%", { percent: Math.round(voiceProgress * 100) })}</p>
+            )}
           </div>
           <button type="button" onClick={stop} className="text-[13px] font-semibold text-ink-muted hover:text-ink">
             {tr("Stop")}
@@ -1025,13 +1149,29 @@ export function SubacPractice() {
               </span>
             </div>
             {notice && <p className="text-[13px] font-semibold text-amber-700 dark:text-amber-300">{notice}</p>}
-            <p className="font-arabic text-[18px] text-ink-muted min-h-[1.6em]" dir="rtl" lang="ar">
-              {heardSoFar}
-            </p>
+            {engine === "model" ? (
+              <LevelMeter level={level} />
+            ) : (
+              <p className="font-arabic text-[18px] text-ink-muted min-h-[1.6em]" dir="rtl" lang="ar">
+                {heardSoFar}
+              </p>
+            )}
             <p className="text-[12px] text-ink-muted">{tr("Recite your ayah. When you stop for 3 seconds, I'll take it and carry on.")}</p>
             <button type="button" onClick={checkMyself} className="text-[13px] font-semibold text-ink-muted underline underline-offset-2">
               {tr("Not working? Check myself")}
             </button>
+          </div>
+        )}
+
+        {step === "checking" && (
+          <div className="flex items-center gap-3">
+            <span className="w-10 h-10 rounded-full border-4 border-brand-navy/20 border-t-brand-navy animate-spin flex-shrink-0" aria-hidden />
+            <div className="min-w-0">
+              <p className="page-title text-[18px]">{tr("Checking your recitation…")}</p>
+              {voiceState === "loading" && (
+                <p className="text-[12px] text-ink-muted tabular-nums">{tr("Getting the Qur'an checker ready… {percent}%", { percent: Math.round(voiceProgress * 100) })}</p>
+              )}
+            </div>
           </div>
         )}
 
@@ -1044,6 +1184,7 @@ export function SubacPractice() {
                   ? tr("That didn't sound like ayah {n}.", { n: a })
                   : tr("Some words were missing.")}
             </p>
+            {checkedIn && <p className="text-[11px] text-ink-muted tabular-nums">{checkedIn}</p>}
             {!check.right && (
               <>
                 {missed.length > 0 ? (
@@ -1144,6 +1285,31 @@ function QariFailed({ onCarryOn }: { onCarryOn: () => void }) {
         {tr("Carry on")}
       </button>
     </div>
+  );
+}
+
+/** The student's voice, as five bars that follow the microphone's loudness (read from a ref, drawn without re-rendering the page). */
+function LevelMeter({ level }: { level: { current: number } }) {
+  const bars = useRef<Array<HTMLSpanElement | null>>([]);
+  useEffect(() => {
+    let frame = 0;
+    let shown = 0;
+    const draw = () => {
+      shown = Math.max(level.current, shown * 0.85);
+      bars.current.forEach((b, i) => {
+        if (b) b.style.height = `${Math.max(12, Math.min(100, shown * 100 * [0.6, 0.85, 1, 0.85, 0.6][i] * 1.6))}%`;
+      });
+      frame = requestAnimationFrame(draw);
+    };
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [level]);
+  return (
+    <span className="flex items-center justify-center gap-1.5 h-10" dir="ltr" aria-hidden>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <span key={i} ref={(el) => void (bars.current[i] = el)} className="w-2 rounded-full bg-red-500 transition-[height] duration-75" style={{ height: "12%" }} />
+      ))}
+    </span>
   );
 }
 
