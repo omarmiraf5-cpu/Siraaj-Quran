@@ -2533,4 +2533,5 @@ export const FR_PHRASES: Record<string, string | Plural> = {
   "Who recites the first ayah?": "Qui récite le premier verset ?",
   "Choose another": "Choisir autre chose",
   "Surah {name} begins": "Début de la sourate {name}",
+  "The words in red weren't heard. It checks your words, not your tajweed.": "Les mots en rouge n’ont pas été entendus. Il vérifie tes mots, pas ton tajwid.",
 };

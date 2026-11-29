@@ -7,9 +7,12 @@ import { HIZB_STARTS, SURAHS, TOTAL_PAGES } from "@/data/mushaf-index";
 import { JUZ_STARTS } from "@/data/juz-index";
 import { RUB_STARTS } from "@/data/hizb-quarters";
 import { RECITERS, getAudioSources } from "@/lib/recitation";
+import { pageOfPosition } from "@/lib/mushafPlan";
+import { QcfMushafPage, useCarriedWords, usePageLayout } from "@/components/QcfMushafPage";
 import {
   ayahsBetween,
   checkAyah,
+  missedWordPlaces,
   opensWithBismillah,
   rangeOf,
   whoRecites,
@@ -323,6 +326,33 @@ export function SubacPractice() {
 
   const mine = useMemo(() => seq.map((_, i) => i).filter((i) => whoRecites(i, first) === "student"), [seq, first]);
 
+  const pageNum = pageOfPosition({ surah: place[0], ayah: place[1] });
+  const layout = usePageLayout(pageNum);
+  const carried = useCarriedWords(pageNum, layout);
+  const position = useMemo(() => new Map(seq.map(([s, a], i) => [`${s}:${a}`, i])), [seq]);
+  const ayahState = useCallback(
+    (s: number, a: number): "hidden" | "turn" | "dim" | undefined => {
+      const i = position.get(`${s}:${a}`);
+      if (i === undefined) {
+        // Before the range: there for context, faintly. After it: not part of today.
+        const [s0, a0] = range[0];
+        return s < s0 || (s === s0 && a < a0) ? "dim" : "hidden";
+      }
+      if (i < idx) return undefined;
+      if (i > idx) return "hidden";
+      if (step === "bismillah") return "hidden";
+      if (step === "ready" || step === "listening" || step === "self") return peek ? undefined : "turn";
+      return undefined;
+    },
+    [position, range, idx, step, peek]
+  );
+  // The words not heard, coloured on the page while the student looks.
+  const missed = useMemo(() => (step === "checked" && check && !check.right ? missedWordPlaces(place, check) : []), [step, check, place]);
+  const marks = useMemo(
+    () => Object.fromEntries(missed.map((w) => [`${place[0]}:${place[1]}:${w}`, "memorization" as const])),
+    [missed, place]
+  );
+
   if (loadError) return <p className="text-[14px] text-red-700 dark:text-red-300">{loadError}</p>;
 
   /* ── Setup ── */
@@ -606,9 +636,9 @@ export function SubacPractice() {
 
   /* ── The session ── */
   const yourTurn = step !== "bismillah" && whoRecites(idx, first) === "student";
-  const [s, a] = place;
+  const a = place[1];
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <div className="bg-surface-card rounded-3xl border border-surface-border shadow-card p-4">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -644,102 +674,103 @@ export function SubacPractice() {
         )}
       </div>
 
-      <div className={`rounded-3xl border shadow-card p-5 space-y-4 bg-surface-card ${yourTurn ? "border-brand-navy/30" : "border-surface-border"}`}>
-        {step === "bismillah" && (
-          <>
+      {/* Whose turn it is, and what to do about it. */}
+      <div className={`rounded-3xl border shadow-card p-4 bg-surface-card ${yourTurn ? "border-brand-navy/40" : "border-surface-border"}`}>
+        {(step === "bismillah" || step === "qari" || step === "replay") && (
+          <div className="space-y-2">
             <div className="flex items-center gap-3">
               <span className="text-3xl" aria-hidden>
                 🎧
               </span>
-              <div>
-                <p className="page-title text-[18px]">{tr("Surah {name} begins", { name: surahName(s) })}</p>
-                <p className="text-[13px] text-ink-muted">{qari.name}</p>
-              </div>
-              {!qariFailed && <Bars />}
-            </div>
-            <AyahText text={textAt([1, 1])} />
-            {qariFailed && <QariFailed onCarryOn={() => goTo(idx, true)} />}
-          </>
-        )}
-
-        {(step === "qari" || step === "replay") && (
-          <>
-            <div className="flex items-center gap-3">
-              <span className="text-3xl" aria-hidden>
-                🎧
-              </span>
-              <div>
-                <p className="page-title text-[18px]">
-                  {step === "qari" ? tr("The qari recites ayah {n}", { n: a }) : tr("Listen, then try again")}
+              <div className="min-w-0">
+                <p className="page-title text-[17px]">
+                  {step === "bismillah"
+                    ? tr("Surah {name} begins", { name: surahName(place[0]) })
+                    : step === "qari"
+                      ? tr("The qari recites ayah {n}", { n: a })
+                      : tr("Listen, then try again")}
                 </p>
                 <p className="text-[13px] text-ink-muted">{qari.name}</p>
               </div>
               {!qariFailed && <Bars />}
             </div>
-            <AyahText text={textAt(place)} />
-            {qariFailed && <QariFailed onCarryOn={() => (step === "qari" ? goTo(idx + 1) : setStep(canHear ? "ready" : "self"))} />}
-          </>
+            {qariFailed && (
+              <QariFailed
+                onCarryOn={() =>
+                  step === "bismillah" ? goTo(idx, true) : step === "qari" ? goTo(idx + 1) : setStep(canHear ? "ready" : "self")
+                }
+              />
+            )}
+          </div>
         )}
 
         {step === "ready" && (
-          <>
-            <p className="page-title text-[20px] text-center">{tr("Your turn: ayah {n}", { n: a })}</p>
-            <div className="flex justify-center">
+          <div className="space-y-2">
+            <div className="flex items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="page-title text-[18px]">{tr("Your turn: ayah {n}", { n: a })}</p>
+                <p className="text-[13px] text-ink-muted">{tr("Tap and recite")}</p>
+                <button
+                  type="button"
+                  onClick={() => setPeek((p) => !p)}
+                  className="mt-1 text-[13px] font-semibold text-ink-muted underline underline-offset-2"
+                >
+                  {peek ? tr("Hide the ayah") : tr("Stuck? Show the ayah")}
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={listen}
                 aria-label={tr("Tap and recite")}
-                className="w-28 h-28 rounded-full bg-brand-navy text-white text-5xl shadow-lg active:scale-95 transition-transform"
+                className="w-20 h-20 rounded-full bg-brand-navy text-white text-4xl shadow-lg active:scale-95 transition-transform flex-shrink-0"
               >
                 🎙️
               </button>
             </div>
-            <p className="text-center text-[14px] text-ink-muted">{tr("Tap and recite")}</p>
-            {notice && <p className="text-center text-[13px] text-amber-700 dark:text-amber-300">{notice}</p>}
-            <div className="text-center">
-              <button type="button" onClick={() => setPeek((p) => !p)} className="text-[13px] font-semibold text-ink-muted underline underline-offset-2">
-                {peek ? tr("Hide the ayah") : tr("Stuck? Show the ayah")}
-              </button>
-            </div>
-            {peek && <AyahText text={textAt(place)} />}
-          </>
+            {notice && <p className="text-[13px] text-amber-700 dark:text-amber-300">{notice}</p>}
+          </div>
         )}
 
         {step === "listening" && (
-          <>
-            <p className="page-title text-[20px] text-center">{tr("Listening… recite ayah {n}", { n: a })}</p>
-            <div className="flex justify-center">
-              <span className="relative w-28 h-28 rounded-full bg-red-600 text-white text-5xl grid place-items-center shadow-lg">
+          <div className="space-y-2">
+            <div className="flex items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="page-title text-[18px]">{tr("Listening… recite ayah {n}", { n: a })}</p>
+                <button type="button" onClick={finished} className="btn btn-secondary mt-2">
+                  {tr("I've finished")}
+                </button>
+              </div>
+              <span className="relative w-20 h-20 rounded-full bg-red-600 text-white text-4xl grid place-items-center shadow-lg flex-shrink-0">
                 <span className="absolute inset-0 rounded-full bg-red-500 animate-ping opacity-40" aria-hidden />
                 <span className="relative" aria-hidden>
                   🎙️
                 </span>
               </span>
             </div>
-            <p className="font-arabic text-[18px] text-ink-muted text-center min-h-[2em]" dir="rtl" lang="ar">
+            <p className="font-arabic text-[18px] text-ink-muted min-h-[1.6em]" dir="rtl" lang="ar">
               {heardSoFar}
             </p>
-            <div className="text-center">
-              <button type="button" onClick={finished} className="btn btn-secondary">
-                {tr("I've finished")}
-              </button>
-            </div>
-          </>
+          </div>
         )}
 
         {step === "checked" && check && (
-          <>
-            <p className={`page-title text-[20px] text-center ${check.right ? "text-green-700 dark:text-green-300" : "text-red-700 dark:text-red-300"}`}>
+          <div className="space-y-3">
+            <p className={`page-title text-[18px] ${check.right ? "text-green-700 dark:text-green-300" : "text-red-700 dark:text-red-300"}`}>
               {check.right
                 ? tr("MashaAllah! That was right.")
                 : check.offTrack
                   ? tr("That didn't sound like ayah {n}.", { n: a })
                   : tr("Some words were missing.")}
             </p>
-            <AyahText text={textAt(place)} check={check} />
             {!check.right && (
               <>
-                <p className="text-[12px] text-ink-muted text-center">{tr("Red words weren't heard. It checks your words, not your tajweed.")}</p>
+                {missed.length > 0 ? (
+                  <p className="text-[12px] text-ink-muted">{tr("The words in red weren't heard. It checks your words, not your tajweed.")}</p>
+                ) : (
+                  <p className="font-arabic text-[20px] text-red-700 dark:text-red-300" dir="rtl" lang="ar">
+                    {check.words.filter((w) => w.state === "missed").map((w) => w.shown).join(" ")}
+                  </p>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button type="button" onClick={tryAgain} className="btn btn-primary">
                     🎙️ {tr("Try again")}
@@ -753,48 +784,64 @@ export function SubacPractice() {
                 </div>
               </>
             )}
-          </>
+          </div>
         )}
 
         {step === "self" && (
-          <>
-            <p className="page-title text-[20px] text-center">{tr("Your turn: ayah {n}", { n: a })}</p>
+          <div className="space-y-3">
+            <p className="page-title text-[18px]">{tr("Your turn: ayah {n}", { n: a })}</p>
             {!peek ? (
-              <div className="text-center space-y-2">
+              <>
                 <p className="text-[14px] text-ink-muted">{tr("Recite it out loud, then check yourself.")}</p>
                 <button type="button" onClick={() => setPeek(true)} className="btn btn-primary">
                   {tr("Check myself")}
                 </button>
-              </div>
-            ) : (
-              <>
-                <AyahText text={textAt(place)} />
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      record(idx, (r) => ({ ...r, right: true, tries: r.tries + 1 }));
-                      goTo(idx + 1);
-                    }}
-                    className="btn btn-primary"
-                  >
-                    ✓ {tr("I got it right")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      record(idx, (r) => ({ ...r, tries: r.tries + 1, helped: true }));
-                      goTo(idx + 1);
-                    }}
-                    className="btn btn-secondary"
-                  >
-                    {tr("I needed help")}
-                  </button>
-                </div>
               </>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    record(idx, (r) => ({ ...r, right: true, tries: r.tries + 1 }));
+                    goTo(idx + 1);
+                  }}
+                  className="btn btn-primary"
+                >
+                  ✓ {tr("I got it right")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    record(idx, (r) => ({ ...r, tries: r.tries + 1, helped: true }));
+                    goTo(idx + 1);
+                  }}
+                  className="btn btn-secondary"
+                >
+                  {tr("I needed help")}
+                </button>
+              </div>
             )}
-          </>
+          </div>
         )}
+      </div>
+
+      {/* The Mushaf: what has been recited shows, the rest stays hidden until its turn. */}
+      <div className="mushaf-root">
+        <div className="mushaf-page relative mx-auto bg-[var(--mushaf-page)] text-[var(--mushaf-ink)] flex flex-col aspect-[1/1.545] overflow-hidden rounded-sm shadow-[0_1px_4px_rgba(60,45,20,0.12)]">
+          <div className="relative px-[5%] pt-[3%] pb-[4%] flex flex-col flex-1 min-h-0" dir="rtl" lang="ar">
+            <QcfMushafPage
+              pageNum={pageNum}
+              layout={carried === null ? null : layout}
+              playingKey={step === "qari" || step === "replay" ? `${place[0]}:${place[1]}` : null}
+              onAyahClick={() => {}}
+              still
+              wordMarks={marks}
+              carriedWords={carried ?? 0}
+              ayahState={ayahState}
+            />
+          </div>
+        </div>
+        <p className="text-center text-[12px] text-ink-muted mt-1.5 tabular-nums">{tr("page {page}", { page: pageNum })}</p>
       </div>
     </div>
   );
@@ -809,28 +856,6 @@ function QariFailed({ onCarryOn }: { onCarryOn: () => void }) {
         {tr("Carry on")}
       </button>
     </div>
-  );
-}
-
-/** An ayah in the Mushaf's Arabic, each word coloured once it has been checked. */
-function AyahText({ text, check }: { text: string; check?: Check }) {
-  const words = check ? check.words : text.split(/\s+/).filter(Boolean).map((shown) => ({ shown, state: "mark" as const }));
-  const tone = (state: string) =>
-    !check || state === "mark"
-      ? "text-ink"
-      : state === "heard"
-        ? "text-green-700 dark:text-green-300"
-        : check.right
-          ? "text-amber-600 dark:text-amber-300"
-          : "text-red-700 dark:text-red-300 underline decoration-2 underline-offset-8";
-  return (
-    <p className="font-arabic text-[26px] leading-[2.1] text-center" dir="rtl" lang="ar">
-      {words.map((w, i) => (
-        <span key={i} className={tone(w.state)}>
-          {w.shown}{" "}
-        </span>
-      ))}
-    </p>
   );
 }
 

@@ -221,6 +221,31 @@ export function ayahsBetween(start: Place, end: Place): Place[] {
   return out;
 }
 
+/**
+ * The 21 ayahs whose words the text and the Mushaf page count differently
+ * (most carry a sajda sign the page draws as a word of its own; three split
+ * a word in two). Their checked words are listed but not coloured on the
+ * page, where they could land one word off. Found by counting both, ayah
+ * by ayah, across all 604 pages.
+ */
+const WORDS_DIFFER = new Set([
+  "2:72", "7:206", "13:15", "15:7", "16:50", "17:109", "19:58", "22:18", "22:77", "25:60", "27:20",
+  "27:26", "32:15", "36:22", "37:164", "38:24", "41:38", "41:47", "53:62", "84:21", "96:19",
+]);
+
+/** Each missed word's place in its ayah (from 1), for colouring it on the Mushaf page; none where the counts differ. */
+export function missedWordPlaces([s, a]: Place, check: Check): number[] {
+  if (WORDS_DIFFER.has(`${s}:${a}`)) return [];
+  const out: number[] = [];
+  let n = 0;
+  for (const w of check.words) {
+    if (w.state === "mark") continue;
+    n++;
+    if (w.state === "missed") out.push(n);
+  }
+  return out;
+}
+
 /** Whether the qari opens this ayah with the Bismillah: the start of every surah but Al-Fatihah (where it is the first ayah) and At-Tawbah. */
 export function opensWithBismillah([s, a]: Place): boolean {
   return a === 1 && s !== 1 && s !== 9;

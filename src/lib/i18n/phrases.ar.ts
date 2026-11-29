@@ -2533,4 +2533,5 @@ export const AR_PHRASES: Record<string, string | Plural> = {
   "Who recites the first ayah?": "من يقرأ الآية الأولى؟",
   "Choose another": "اختر غيرها",
   "Surah {name} begins": "تبدأ سورة {name}",
+  "The words in red weren't heard. It checks your words, not your tajweed.": "الكلمات الحمراء لم تُسمع. يتحقق من كلماتك، لا من تجويدك.",
 };

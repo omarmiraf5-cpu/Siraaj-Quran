@@ -269,6 +269,8 @@ export function QcfMushafPage({
   onWordClick,
   wordMarks,
   carriedWords = 0,
+  ayahState,
+  still = false,
 }: {
   pageNum: number;
   layout: PageLayout | null;
@@ -281,6 +283,15 @@ export function QcfMushafPage({
   wordMarks?: Record<string, "tajweed" | "memorization">;
   /** See useCarriedWords. */
   carriedWords?: number;
+  /**
+   * How each ayah shows, for reciting from memory: "hidden" keeps its
+   * place on the line but not its words (its end marker stays, so the reader
+   * sees where it ends), "turn" is a hidden ayah that is the reader's to
+   * recite now, "dim" is shown faintly. Nothing (undefined) shows it as usual.
+   */
+  ayahState?: (surah: number, ayah: number) => "hidden" | "turn" | "dim" | undefined;
+  /** Nothing on the page answers a tap. */
+  still?: boolean;
 }) {
   const pageFont = layout ? `QCF4_${String(layout.f).padStart(2, "0")}` : "";
 
@@ -288,7 +299,7 @@ export function QcfMushafPage({
   // the page is being marked word by word.
   const places = useMemo(() => {
     const out = new Map<string, WordPlace>();
-    if (!layout || !onWordClick) return out;
+    if (!layout || (!onWordClick && !wordMarks)) return out;
     const count = new Map<string, number>();
     let first = true;
     layout.l.forEach((line, li) =>
@@ -305,7 +316,7 @@ export function QcfMushafPage({
       })
     );
     return out;
-  }, [layout, onWordClick, carriedWords, pageNum]);
+  }, [layout, onWordClick, wordMarks, carriedWords, pageNum]);
 
   // Every face this page draws with, paired with a real glyph taken from it.
   // Memoised on the layout so that playing an ayah, which re-renders this
@@ -517,7 +528,12 @@ export function QcfMushafPage({
               const isRosette = kind === KIND_END;
               const playing = typeof key === "string" && key === playingKey;
               const hl = isHighlighted(key);
-              const clickable = !isBismillah;
+              const clickable = !isBismillah && !still;
+              const veil =
+                ayahState && typeof key === "string" ? ayahState(...(key.split(":").map(Number) as [number, number])) : undefined;
+              // A hidden ayah's words keep their room on the line, so the
+              // page keeps its shape; its end marker stays readable.
+              const veiled = (veil === "hidden" || veil === "turn") && !isRosette;
 
               const handle = () => {
                 if (!clickable || typeof key !== "string") return;
@@ -531,10 +547,10 @@ export function QcfMushafPage({
               // draw over its neighbour.
               return (kind === KIND_WORD ? glyphUnits(chars, pageNum) : Array.from(chars).map((c) => [c])).map((unit, ci) => {
                 // Marking word by word: only the words themselves answer a tap.
-                const place = onWordClick ? places.get(`${li}:${si}:${ci}`) : undefined;
+                const place = onWordClick || wordMarks ? places.get(`${li}:${si}:${ci}`) : undefined;
                 const mark = place ? wordMarks?.[wordKey(place)] : undefined;
                 const tappable = onWordClick ? !!place : clickable;
-                const tap = () => (place ? onWordClick?.(place) : onWordClick ? undefined : handle());
+                const tap = () => (onWordClick ? (place ? onWordClick(place) : undefined) : handle());
                 return (
                 <span
                   key={`${si}-${ci}`}
@@ -547,7 +563,11 @@ export function QcfMushafPage({
                     if (e.key === "Enter") tap();
                   }}
                   className={`flex-none ${isRosette ? "relative" : ""} ${tappable ? "cursor-pointer" : ""} ${
-                    mark === "tajweed"
+                    veiled
+                      ? veil === "turn"
+                        ? "bg-sky-300/50 dark:bg-sky-600/35 rounded"
+                        : "bg-[#c4a95a]/20 rounded"
+                      : mark === "tajweed"
                       ? "bg-amber-300/80 dark:bg-amber-600/50 rounded"
                       : mark === "memorization"
                         ? "bg-red-300/80 dark:bg-red-700/50 rounded"
@@ -570,6 +590,7 @@ export function QcfMushafPage({
                     fontFamily: isBismillah ? "'QCF4_01', serif" : `'${pageFont}', serif`,
                     fontSize: size,
                     whiteSpace: "nowrap",
+                    ...(veiled ? { color: "transparent" } : veil === "dim" ? { opacity: 0.35 } : null),
                   }}
                 >
                   {isRosette ? (
