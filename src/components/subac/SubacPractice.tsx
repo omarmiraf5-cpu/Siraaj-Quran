@@ -94,8 +94,9 @@ const field =
   "w-full min-h-11 bg-surface-card border border-surface-border rounded-2xl px-3 py-2.5 text-[15px] text-ink focus:outline-none focus:border-brand-navy focus:ring-2 focus:ring-brand-gold/35 transition";
 /** A pause this long after the last word heard ends the student's turn: the app takes the ayah and carries on. */
 const SILENCE_MS = 3000;
-/** How long after the qari stops the microphone opens by itself. */
+/** How long after the qari stops the microphone opens by itself (longer on iPhone and iPad, whose sound settles slower). */
 const AUTO_LISTEN_MS = 600;
+const AUTO_LISTEN_WEBKIT_MS = 1200;
 /** How long a wrong ayah stays on screen, its missed words in red, before the qari recites it. */
 const CORRECT_MS = 3000;
 
@@ -121,12 +122,18 @@ export function SubacPractice() {
   const [notice, setNotice] = useState("");
   /** Recognition just failed: offer the student another way through this ayah. */
   const [stuck, setStuck] = useState(false);
+  /** How the last failed listen failed, in a line small enough to send in a screenshot. */
+  const [details, setDetails] = useState("");
   const [results, setResults] = useState<Record<number, Result>>({});
   const [burst, setBurst] = useState(0);
 
   const audio = useRef<HTMLAudioElement | null>(null);
   const rec = useRef<Recognition | null>(null);
   const stopRef = useRef<(() => void) | null>(null);
+  /** A recognition is running, or hasn't yet said it has ended. */
+  const openRef = useRef(false);
+  /** Ends the running recognition on purpose: nothing it heard or didn't hear is acted on. */
+  const cancelRef = useRef<(() => void) | null>(null);
   /** The student's turn has just come round: open the microphone without a tap. */
   const autoListen = useRef(false);
   const timers = useRef<number[]>([]);
@@ -237,7 +244,7 @@ export function SubacPractice() {
 
   const stop = () => {
     clearTimers();
-    rec.current?.abort();
+    cancelRef.current?.();
     audio.current?.pause();
     setPhase("setup");
   };
@@ -267,9 +274,18 @@ export function SubacPractice() {
    * SILENCE_MS. `carry` is what was heard before Safari stopped at a pause
    * in the middle of the ayah; listening picks up again from there.
    */
-  const listen = (carry = "", restarts = 0) => {
+  const listen = (carry = "", restarts = 0, retry = 0) => {
     const Rec = recognitionClass();
     if (!Rec) return;
+    // Safari runs one recognition at a time; one not quite finished makes
+    // the next end at once, having heard nothing. Close it first, give it a
+    // moment, then start.
+    if (openRef.current) {
+      cancelRef.current?.();
+      setStep("listening");
+      later(() => listen(carry, restarts, retry), 400);
+      return;
+    }
     // Let go of the qari's audio first: on an iPhone or iPad, a page still
     // holding its player can leave the microphone with nothing to hear.
     const el = audio.current;
@@ -281,10 +297,13 @@ export function SubacPractice() {
       el.load?.();
     }
     setNotice("");
+    setDetails("");
     setStuck(false);
     setHeardSoFar(carry);
     const r = new Rec();
     rec.current = r;
+    openRef.current = true;
+    const startedAt = Date.now();
     r.lang = "ar-SA";
     // Safari's continuous listening is unreliable on iPhone and iPad: there
     // it listens for one stretch of speech and ends at the pause after it.
@@ -297,6 +316,15 @@ export function SubacPractice() {
     let failed = "";
     let ended = false;
     let stoppedByUs = false;
+    cancelRef.current = () => {
+      ended = true;
+      window.clearTimeout(silence);
+      stopRef.current = null;
+      openRef.current = false;
+      try {
+        r.abort();
+      } catch {}
+    };
     const quiet = () => {
       window.clearTimeout(silence);
       silence = window.setTimeout(() => stopNow(), SILENCE_MS);
@@ -316,6 +344,10 @@ export function SubacPractice() {
       ended = true;
       window.clearTimeout(silence);
       stopRef.current = null;
+      openRef.current = false;
+      try {
+        r.abort();
+      } catch {}
       if (!live.current) return;
       // Safari stopped by itself at a pause, before the student had been
       // quiet for the full SILENCE_MS: they may be mid-ayah, so listen on.
@@ -324,7 +356,17 @@ export function SubacPractice() {
         return;
       }
       if (!latest) {
+        // Nothing came back, and listening ended almost as soon as it began
+        // (Safari's way of failing to start). Unless the phone said no
+        // outright, try once more, quietly, before troubling the student.
+        const refused = failed === "not-allowed" || failed === "service-not-allowed" || failed === "language-not-supported";
+        const quick = Date.now() - startedAt < 4000 || failed === "aborted";
+        if (!refused && quick && retry < 1) {
+          later(() => listen(carry, restarts, retry + 1), 500);
+          return;
+        }
         setNotice(failed ? whyFailed(failed) : tr("I didn't hear anything. Tap the microphone and recite again."));
+        setDetails(`${failed || "no error"} · ${((Date.now() - startedAt) / 1000).toFixed(1)} s · ${webkitOnly() ? "safari" : "chrome"}`);
         setStuck(true);
         setStep("ready");
         return;
@@ -387,9 +429,7 @@ export function SubacPractice() {
   /** This turn without the voice check: recite, then check yourself against the page. */
   const checkMyself = () => {
     clearTimers();
-    try {
-      rec.current?.abort();
-    } catch {}
+    cancelRef.current?.();
     stopRef.current = null;
     setStuck(false);
     setNotice("");
@@ -409,7 +449,7 @@ export function SubacPractice() {
   useEffect(() => {
     if (phase !== "running" || step !== "ready" || !autoListen.current) return;
     autoListen.current = false;
-    const t = window.setTimeout(() => live.current && listen(), AUTO_LISTEN_MS);
+    const t = window.setTimeout(() => live.current && listen(), webkitOnly() ? AUTO_LISTEN_WEBKIT_MS : AUTO_LISTEN_MS);
     return () => window.clearTimeout(t);
   }, [phase, step, idx]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -854,6 +894,7 @@ export function SubacPractice() {
               </button>
             </div>
             {notice && <p className="text-[13px] text-amber-700 dark:text-amber-300">{notice}</p>}
+            {details && <p className="text-[11px] text-ink-muted tabular-nums" dir="ltr">{details}</p>}
             {stuck && (
               <button type="button" onClick={checkMyself} className="btn btn-secondary">
                 {tr("Check myself instead")}
