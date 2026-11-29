@@ -1,3 +1,7 @@
+import { HIZB_STARTS, PAGE_STARTS, SURAHS, TOTAL_PAGES } from "@/data/mushaf-index";
+import { JUZ_STARTS } from "@/data/juz-index";
+import { RUB_STARTS } from "@/data/hizb-quarters";
+
 /**
  * Subac: the qari recites an ayah, the student the next, in turns. This is
  * the part that hears whether the student's ayah was the right one.
@@ -147,8 +151,77 @@ export function checkAyah(ayahText: string, heardText: string): Check {
   };
 }
 
-/** Who recites each ayah: turns, starting with `first`. */
-export function reciterOf(ayah: number, from: number, first: "qari" | "student"): "qari" | "student" {
-  const own = (ayah - from) % 2 === 0;
-  return own ? first : first === "qari" ? "student" : "qari";
+/** Who recites the nth ayah of a session (from 0): turns, starting with `first`. */
+export function whoRecites(index: number, first: "qari" | "student"): "qari" | "student" {
+  return index % 2 === 0 ? first : first === "qari" ? "student" : "qari";
+}
+
+/* ── What to practise: a surah, a juz, a hizb, a quarter or pages ── */
+
+export type Place = [surah: number, ayah: number];
+export type RangeBy = "surah" | "juz" | "hizb" | "rub" | "pages";
+export interface RangeChoice {
+  by: RangeBy;
+  surah: number;
+  fromAyah: number;
+  toAyah: number;
+  juz: number;
+  hizb: number;
+  /** The quarter's hizb, and which quarter of it (1 to 4). */
+  rubHizb: number;
+  rubQuarter: number;
+  fromPage: number;
+  toPage: number;
+}
+
+const LAST: Place = [114, SURAHS[113].ayahs];
+
+/** The ayah before this one, across surahs. */
+function before([s, a]: Place): Place {
+  return a > 1 ? [s, a - 1] : [s - 1, SURAHS[s - 2].ayahs];
+}
+
+/** Where a unit starts, and where it ends: just before the next one starts, or the end of the Qur'an. */
+function unit(starts: Place[], n: number): [Place, Place] {
+  const i = Math.max(1, Math.min(starts.length, Math.round(n))) - 1;
+  return [starts[i], i + 1 < starts.length ? before(starts[i + 1]) : LAST];
+}
+
+/** The first and last ayah a choice covers. */
+export function rangeOf(c: RangeChoice): [Place, Place] {
+  switch (c.by) {
+    case "juz":
+      return unit(JUZ_STARTS.map((j) => [j.surah, j.ayah] as Place), c.juz);
+    case "hizb":
+      return unit(HIZB_STARTS as Place[], c.hizb);
+    case "rub":
+      return unit(RUB_STARTS as Place[], (c.rubHizb - 1) * 4 + c.rubQuarter);
+    case "pages": {
+      const from = Math.max(1, Math.min(TOTAL_PAGES, c.fromPage));
+      const to = Math.max(from, Math.min(TOTAL_PAGES, c.toPage));
+      return [PAGE_STARTS[from - 1] as Place, to < TOTAL_PAGES ? before(PAGE_STARTS[to] as Place) : LAST];
+    }
+    default: {
+      const s = Math.max(1, Math.min(114, c.surah));
+      const n = SURAHS[s - 1].ayahs;
+      const from = Math.max(1, Math.min(n, c.fromAyah));
+      return [[s, from], [s, Math.max(from, Math.min(n, c.toAyah))]];
+    }
+  }
+}
+
+/** Every ayah from `start` to `end`, in order, across surahs. */
+export function ayahsBetween(start: Place, end: Place): Place[] {
+  const out: Place[] = [];
+  for (let s = start[0]; s <= end[0]; s++) {
+    const first = s === start[0] ? start[1] : 1;
+    const last = s === end[0] ? end[1] : SURAHS[s - 1].ayahs;
+    for (let a = first; a <= last; a++) out.push([s, a]);
+  }
+  return out;
+}
+
+/** Whether the qari opens this ayah with the Bismillah: the start of every surah but Al-Fatihah (where it is the first ayah) and At-Tawbah. */
+export function opensWithBismillah([s, a]: Place): boolean {
+  return a === 1 && s !== 1 && s !== 9;
 }

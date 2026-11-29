@@ -3,26 +3,60 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
 import { Confetti } from "@/components/student-ui";
-import { SURAHS } from "@/data/mushaf-index";
+import { HIZB_STARTS, SURAHS, TOTAL_PAGES } from "@/data/mushaf-index";
+import { JUZ_STARTS } from "@/data/juz-index";
+import { RUB_STARTS } from "@/data/hizb-quarters";
 import { RECITERS, getAudioSources } from "@/lib/recitation";
-import { checkAyah, reciterOf, type Check } from "@/lib/subac";
+import {
+  ayahsBetween,
+  checkAyah,
+  opensWithBismillah,
+  rangeOf,
+  whoRecites,
+  type Check,
+  type Place,
+  type RangeBy,
+  type RangeChoice,
+} from "@/lib/subac";
 
 /*
  * Subac: the qari recites an ayah, the student recites the next, in turns,
- * through a surah or part of one. The student's ayahs are heard by the
- * phone's own speech recognition and checked word by word against the
- * Mushaf text (lib/subac.ts). Where the browser has no speech recognition,
- * the student checks themselves against the text instead.
+ * through a surah, a juz, a hizb, a quarter or a run of pages, across surahs
+ * where the range crosses them (the qari opens each new surah with the
+ * Bismillah). The student's ayahs are heard by the phone's own speech
+ * recognition and checked word by word against the Mushaf text
+ * (lib/subac.ts). Where the browser has no speech recognition, the student
+ * checks themselves against the text instead.
  */
 
 type Who = "qari" | "student";
-type Step = "qari" | "ready" | "listening" | "checked" | "replay" | "self";
+type Step = "bismillah" | "qari" | "ready" | "listening" | "checked" | "replay" | "self";
 interface Result {
   right: boolean;
   tries: number;
   helped: boolean;
   missed: string[];
 }
+
+/** The two qaris subac offers. */
+const QARI_IDS = ["muaiqly", "ayyub"];
+const QARIS = QARI_IDS.map((id) => RECITERS.find((r) => r.id === id)).filter((r): r is (typeof RECITERS)[number] => !!r);
+
+const DEFAULT_CHOICE: RangeChoice = {
+  by: "surah",
+  surah: 93,
+  fromAyah: 1,
+  toAyah: 11,
+  juz: 30,
+  hizb: 60,
+  rubHizb: 60,
+  rubQuarter: 4,
+  fromPage: 582,
+  toPage: 582,
+};
+const SETUP_KEY = "subac_setup_v1";
+/** Above this many ayahs, progress is a bar rather than a dot per ayah. */
+const MAX_DOTS = 60;
 
 /* The browser's speech recognition, as much of it as this page uses. */
 interface RecognitionEvent {
@@ -57,16 +91,14 @@ export function SubacPractice() {
   const [loadError, setLoadError] = useState("");
   const [canHear, setCanHear] = useState<boolean | null>(null);
 
-  // Setup
-  const [surah, setSurah] = useState(93);
-  const [from, setFrom] = useState(1);
-  const [to, setTo] = useState(11);
+  // Setup, remembered on this device for next time.
+  const [choice, setChoice] = useState<RangeChoice>(DEFAULT_CHOICE);
   const [first, setFirst] = useState<Who>("qari");
-  const [reciterId, setReciterId] = useState(RECITERS.find((r) => r.id === "husary")?.id ?? RECITERS[0].id);
+  const [qariId, setQariId] = useState(QARIS[0]?.id ?? RECITERS[0].id);
 
   // The session
   const [phase, setPhase] = useState<"setup" | "running" | "done">("setup");
-  const [ayah, setAyah] = useState(1);
+  const [idx, setIdx] = useState(0);
   const [step, setStep] = useState<Step>("qari");
   const [heardSoFar, setHeardSoFar] = useState("");
   const [check, setCheck] = useState<Check | null>(null);
@@ -86,6 +118,12 @@ export function SubacPractice() {
     // mount it again, and the unmount below turns this off.
     live.current = true;
     setCanHear(recognitionClass() !== null);
+    try {
+      const saved = JSON.parse(localStorage.getItem(SETUP_KEY) ?? "null");
+      if (saved?.choice) setChoice({ ...DEFAULT_CHOICE, ...saved.choice });
+      if (saved?.first === "qari" || saved?.first === "student") setFirst(saved.first);
+      if (QARI_IDS.includes(saved?.qariId)) setQariId(saved.qariId);
+    } catch {}
     fetch("/mushaf/search.json")
       .then((r) => r.json())
       .then((data: string[][]) => setQuran(data))
@@ -98,10 +136,14 @@ export function SubacPractice() {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const meta = SURAHS[surah - 1];
-  const reciter = RECITERS.find((r) => r.id === reciterId) ?? RECITERS[0];
-  const textOf = useCallback((a: number) => quran?.[surah - 1]?.[a - 1] ?? "", [quran, surah]);
+  const range = useMemo(() => rangeOf(choice), [choice]);
+  const seq = useMemo(() => ayahsBetween(range[0], range[1]), [range]);
+  const qari = RECITERS.find((r) => r.id === qariId) ?? QARIS[0] ?? RECITERS[0];
+  const place = seq[idx] ?? seq[0];
+  const textAt = useCallback(([s, a]: Place) => quran?.[s - 1]?.[a - 1] ?? "", [quran]);
   const surahName = (id: number) => (language === "ar" ? SURAHS[id - 1].name : SURAHS[id - 1].englishName);
+  const where = ([s, a]: Place) => `${surahName(s)} ${s}:${a}`;
+  const set = (patch: Partial<RangeChoice>) => setChoice((c) => ({ ...c, ...patch }));
   const later = (fn: () => void, ms: number) => {
     timers.current.push(window.setTimeout(() => live.current && fn(), ms));
   };
@@ -112,9 +154,9 @@ export function SubacPractice() {
 
   /* ── The qari ── */
   const play = useCallback(
-    (a: number, then: () => void) => {
+    ([s, a]: Place, then: () => void) => {
       const el = audio.current ?? (audio.current = new Audio());
-      const urls = getAudioSources(reciter, surah, a);
+      const urls = getAudioSources(qari, s, a);
       let i = 0;
       setQariFailed(false);
       const tryNext = () => {
@@ -129,39 +171,48 @@ export function SubacPractice() {
       };
       tryNext();
     },
-    [reciter, surah]
+    [qari]
   );
 
   const goTo = useCallback(
-    (a: number) => {
+    (i: number, bismillahDone = false) => {
       clearTimers();
-      if (a > to) {
+      if (i >= seq.length) {
         audio.current?.pause();
         setPhase("done");
         setBurst((b) => b + 1);
         return;
       }
-      setAyah(a);
+      setIdx(i);
       setCheck(null);
       setPeek(false);
       setHeardSoFar("");
       setNotice("");
-      if (reciterOf(a, from, first) === "qari") {
+      // A new surah opens with the qari reciting the Bismillah, whoever's turn it is.
+      if (!bismillahDone && opensWithBismillah(seq[i])) {
+        setStep("bismillah");
+        play([1, 1], () => goTo(i, true));
+        return;
+      }
+      if (whoRecites(i, first) === "qari") {
         setStep("qari");
-        play(a, () => goTo(a + 1));
+        play(seq[i], () => goTo(i + 1));
       } else {
         setStep(canHear ? "ready" : "self");
       }
     },
-    [to, from, first, play, canHear]
+    [seq, first, play, canHear]
   );
 
   const start = () => {
     // Made here, in the tap, so a phone lets it play from now on.
     if (!audio.current) audio.current = new Audio();
+    try {
+      localStorage.setItem(SETUP_KEY, JSON.stringify({ choice, first, qariId }));
+    } catch {}
     setResults({});
     setPhase("running");
-    goTo(from);
+    goTo(0);
   };
 
   const stop = () => {
@@ -171,21 +222,21 @@ export function SubacPractice() {
     setPhase("setup");
   };
 
-  const record = (a: number, patch: (r: Result) => Result) =>
-    setResults((all) => ({ ...all, [a]: patch(all[a] ?? { right: false, tries: 0, helped: false, missed: [] }) }));
+  const record = (i: number, patch: (r: Result) => Result) =>
+    setResults((all) => ({ ...all, [i]: patch(all[i] ?? { right: false, tries: 0, helped: false, missed: [] }) }));
 
   /* ── The student's turn ── */
   const judge = (heard: string) => {
-    const c = checkAyah(textOf(ayah), heard);
+    const c = checkAyah(textAt(place), heard);
     setCheck(c);
     setStep("checked");
-    record(ayah, (r) => ({
+    record(idx, (r) => ({
       ...r,
       tries: r.tries + 1,
       right: r.right || c.right,
       missed: c.right ? [] : c.words.filter((w) => w.state === "missed").map((w) => w.shown),
     }));
-    if (c.right) later(() => goTo(ayah + 1), 1600);
+    if (c.right) later(() => goTo(idx + 1), 1600);
   };
 
   const listen = () => {
@@ -257,81 +308,192 @@ export function SubacPractice() {
 
   const hearIt = () => {
     clearTimers();
-    record(ayah, (r) => ({ ...r, helped: true }));
+    record(idx, (r) => ({ ...r, helped: true }));
     setStep("replay");
-    play(ayah, () => {
+    play(place, () => {
       setCheck(null);
       setStep(canHear ? "ready" : "self");
     });
   };
 
   const markRight = () => {
-    record(ayah, (r) => ({ ...r, right: true, missed: [], tries: Math.max(r.tries, 1) }));
-    goTo(ayah + 1);
+    record(idx, (r) => ({ ...r, right: true, missed: [], tries: Math.max(r.tries, 1) }));
+    goTo(idx + 1);
   };
 
-  /* ── What the screen shows ── */
-  const mine = useMemo(() => {
-    const out: number[] = [];
-    for (let a = from; a <= to; a++) if (reciterOf(a, from, first) === "student") out.push(a);
-    return out;
-  }, [from, to, first]);
+  const mine = useMemo(() => seq.map((_, i) => i).filter((i) => whoRecites(i, first) === "student"), [seq, first]);
 
   if (loadError) return <p className="text-[14px] text-red-700 dark:text-red-300">{loadError}</p>;
 
+  /* ── Setup ── */
   if (phase === "setup") {
+    const BY: Array<[RangeBy, string]> = [
+      ["surah", tr("Surah")],
+      ["juz", tr("Juz")],
+      ["hizb", tr("Hizb")],
+      ["rub", tr("Quarter")],
+      ["pages", tr("Pages")],
+    ];
+    const meta = SURAHS[choice.surah - 1];
     return (
       <div className="space-y-4">
         <div className="bg-surface-card rounded-3xl border border-surface-border shadow-card p-5 space-y-4">
-          <label className="block">
-            <span className="block text-[13px] font-semibold text-ink-muted mb-1.5">{tr("Surah")}</span>
-            <select
-              value={surah}
-              onChange={(e) => {
-                const s = Number(e.target.value);
-                setSurah(s);
-                setFrom(1);
-                setTo(SURAHS[s - 1].ayahs);
-              }}
-              className={field}
-            >
-              {SURAHS.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.id}. {surahName(s.id)} · {tr("{count} ayah|{count} ayahs", { count: s.ayahs })}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block">
-              <span className="block text-[13px] font-semibold text-ink-muted mb-1.5">{tr("From ayah")}</span>
-              <input
-                type="number"
-                min={1}
-                max={meta.ayahs}
-                value={from}
-                onChange={(e) => {
-                  const v = Math.max(1, Math.min(meta.ayahs, Number(e.target.value) || 1));
-                  setFrom(v);
-                  if (to < v) setTo(v);
-                }}
-                className={field}
-              />
-            </label>
-            <label className="block">
-              <span className="block text-[13px] font-semibold text-ink-muted mb-1.5">{tr("To ayah")}</span>
-              <input
-                type="number"
-                min={from}
-                max={meta.ayahs}
-                value={to}
-                onChange={(e) => setTo(Math.max(from, Math.min(meta.ayahs, Number(e.target.value) || from)))}
-                className={field}
-              />
-            </label>
-          </div>
           <div>
-            <span className="block text-[13px] font-semibold text-ink-muted mb-1.5">{tr("Who starts?")}</span>
+            <span className="block text-[13px] font-semibold text-ink-muted mb-1.5">{tr("Practise by")}</span>
+            <div className="grid grid-cols-5 gap-1.5">
+              {BY.map(([by, label]) => (
+                <button
+                  key={by}
+                  type="button"
+                  onClick={() => set({ by })}
+                  aria-pressed={choice.by === by}
+                  className={`rounded-xl border px-1 py-2.5 text-[13px] font-semibold transition ${
+                    choice.by === by ? "border-brand-navy bg-brand-navy text-white" : "border-surface-border text-ink"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {choice.by === "surah" && (
+            <>
+              <label className="block">
+                <span className="block text-[13px] font-semibold text-ink-muted mb-1.5">{tr("Surah")}</span>
+                <select
+                  value={choice.surah}
+                  onChange={(e) => {
+                    const s = Number(e.target.value);
+                    set({ surah: s, fromAyah: 1, toAyah: SURAHS[s - 1].ayahs });
+                  }}
+                  className={field}
+                >
+                  {SURAHS.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.id}. {surahName(s.id)} · {tr("{count} ayah|{count} ayahs", { count: s.ayahs })}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="block text-[13px] font-semibold text-ink-muted mb-1.5">{tr("From ayah")}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={meta.ayahs}
+                    value={choice.fromAyah}
+                    onChange={(e) => {
+                      const v = Math.max(1, Math.min(meta.ayahs, Number(e.target.value) || 1));
+                      set({ fromAyah: v, toAyah: Math.max(v, choice.toAyah) });
+                    }}
+                    className={field}
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-[13px] font-semibold text-ink-muted mb-1.5">{tr("To ayah")}</span>
+                  <input
+                    type="number"
+                    min={choice.fromAyah}
+                    max={meta.ayahs}
+                    value={choice.toAyah}
+                    onChange={(e) => set({ toAyah: Math.max(choice.fromAyah, Math.min(meta.ayahs, Number(e.target.value) || choice.fromAyah)) })}
+                    className={field}
+                  />
+                </label>
+              </div>
+            </>
+          )}
+
+          {choice.by === "juz" && (
+            <label className="block">
+              <span className="block text-[13px] font-semibold text-ink-muted mb-1.5">{tr("Juz")}</span>
+              <select value={choice.juz} onChange={(e) => set({ juz: Number(e.target.value) })} className={field}>
+                {JUZ_STARTS.map((j) => (
+                  <option key={j.juz} value={j.juz}>
+                    {tr("Juz {n}", { n: j.juz })} · {where([j.surah, j.ayah])}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          {choice.by === "hizb" && (
+            <label className="block">
+              <span className="block text-[13px] font-semibold text-ink-muted mb-1.5">{tr("Hizb")}</span>
+              <select value={choice.hizb} onChange={(e) => set({ hizb: Number(e.target.value) })} className={field}>
+                {HIZB_STARTS.map((p, i) => (
+                  <option key={i} value={i + 1}>
+                    {tr("Hizb {n}", { n: i + 1 })} · {where(p as Place)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          {choice.by === "rub" && (
+            <div className="grid grid-cols-1 gap-3">
+              <label className="block">
+                <span className="block text-[13px] font-semibold text-ink-muted mb-1.5">{tr("Hizb")}</span>
+                <select value={choice.rubHizb} onChange={(e) => set({ rubHizb: Number(e.target.value) })} className={field}>
+                  {HIZB_STARTS.map((_, i) => (
+                    <option key={i} value={i + 1}>
+                      {tr("Hizb {n}", { n: i + 1 })}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="block text-[13px] font-semibold text-ink-muted mb-1.5">{tr("Quarter")}</span>
+                <select value={choice.rubQuarter} onChange={(e) => set({ rubQuarter: Number(e.target.value) })} className={field}>
+                  {[1, 2, 3, 4].map((q) => (
+                    <option key={q} value={q}>
+                      {tr("Quarter {n}", { n: q })} · {where(RUB_STARTS[(choice.rubHizb - 1) * 4 + q - 1] as Place)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+
+          {choice.by === "pages" && (
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="block text-[13px] font-semibold text-ink-muted mb-1.5">{tr("From page")}</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={TOTAL_PAGES}
+                  value={choice.fromPage}
+                  onChange={(e) => {
+                    const v = Math.max(1, Math.min(TOTAL_PAGES, Number(e.target.value) || 1));
+                    set({ fromPage: v, toPage: Math.max(v, choice.toPage) });
+                  }}
+                  className={field}
+                />
+              </label>
+              <label className="block">
+                <span className="block text-[13px] font-semibold text-ink-muted mb-1.5">{tr("To page")}</span>
+                <input
+                  type="number"
+                  min={choice.fromPage}
+                  max={TOTAL_PAGES}
+                  value={choice.toPage}
+                  onChange={(e) => set({ toPage: Math.max(choice.fromPage, Math.min(TOTAL_PAGES, Number(e.target.value) || choice.fromPage)) })}
+                  className={field}
+                />
+              </label>
+            </div>
+          )}
+
+          <p className="rounded-2xl bg-surface-bg px-3 py-2.5 text-[13px] text-ink">
+            {tr("From {start} to {end}", { start: where(range[0]), end: where(range[1]) })} ·{" "}
+            {tr("{count} ayah|{count} ayahs", { count: seq.length })}
+          </p>
+
+          <div>
+            <span className="block text-[13px] font-semibold text-ink-muted mb-1.5">{tr("Who recites the first ayah?")}</span>
             <div className="grid grid-cols-2 gap-2">
               {(["qari", "student"] as const).map((w) => (
                 <button
@@ -348,23 +510,33 @@ export function SubacPractice() {
               ))}
             </div>
           </div>
-          <label className="block">
+
+          <div>
             <span className="block text-[13px] font-semibold text-ink-muted mb-1.5">{tr("Qari")}</span>
-            <select value={reciterId} onChange={(e) => setReciterId(e.target.value)} className={field}>
-              {RECITERS.map((r) => (
-                <option key={r.id} value={r.id}>
+            <div className="grid grid-cols-2 gap-2">
+              {QARIS.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => setQariId(r.id)}
+                  aria-pressed={qariId === r.id}
+                  className={`rounded-2xl border-2 px-3 py-3 text-[14px] font-semibold transition ${
+                    qariId === r.id ? "border-brand-navy bg-brand-navy text-white" : "border-surface-border text-ink"
+                  }`}
+                >
                   {r.name}
-                </option>
+                </button>
               ))}
-            </select>
-          </label>
+            </div>
+          </div>
+
           <p className="text-[13px] text-ink-muted leading-snug">
             {tr("You'll recite {count} ayahs and the qari the rest.", { count: mine.length })}{" "}
             {canHear === false
               ? tr("This browser can't hear you, so you'll check yourself against the text. For voice checking, use Chrome, Edge or Safari.")
               : tr("Recite clearly, close to the phone. It checks your words, not your tajweed.")}
           </p>
-          <button type="button" disabled={!quran} onClick={start} className="btn btn-primary w-full text-[16px] min-h-12">
+          <button type="button" disabled={!quran || seq.length === 0} onClick={start} className="btn btn-primary w-full text-[16px] min-h-12">
             {tr("Start subac")}
           </button>
         </div>
@@ -372,21 +544,22 @@ export function SubacPractice() {
     );
   }
 
+  /* ── Summary ── */
   if (phase === "done") {
-    const scores = mine.map((a) => ({ a, r: results[a] }));
+    const scores = mine.map((i) => ({ i, r: results[i] }));
     const firstTime = scores.filter(({ r }) => r?.right && r.tries === 1 && !r.helped).length;
     const helped = scores.filter(({ r }) => r?.helped).length;
+    const again = scores.filter(({ r }) => r && (!r.right || r.helped || r.tries > 1));
+    const all = firstTime === mine.length && mine.length > 0;
     return (
       <div className="space-y-4">
-        <Confetti burstKey={firstTime === mine.length && mine.length > 0 ? burst : 0} />
+        <Confetti burstKey={all ? burst : 0} />
         <div className="bg-surface-card rounded-3xl border border-surface-border shadow-card p-5 text-center space-y-2">
           <p className="text-4xl" aria-hidden>
-            {firstTime === mine.length ? "🌟" : "👏"}
+            {all ? "🌟" : "👏"}
           </p>
-          <p className="page-title text-2xl">{firstTime === mine.length ? tr("MashaAllah, every ayah!") : tr("Subac finished")}</p>
-          <p className="text-[14px] text-ink-muted">
-            {surahName(surah)} · {tr("ayahs {from} to {to}", { from, to })}
-          </p>
+          <p className="page-title text-2xl">{all ? tr("MashaAllah, every ayah!") : tr("Subac finished")}</p>
+          <p className="text-[14px] text-ink-muted">{tr("From {start} to {end}", { start: where(range[0]), end: where(range[1]) })}</p>
           <div className="grid grid-cols-3 gap-2 pt-2">
             {[
               [mine.length, tr("Your ayahs")],
@@ -400,24 +573,22 @@ export function SubacPractice() {
             ))}
           </div>
         </div>
-        {scores.some(({ r }) => r && (!r.right || r.helped || r.tries > 1)) && (
+        {again.length > 0 && (
           <div className="bg-surface-card rounded-3xl border border-surface-border shadow-card p-5">
             <p className="page-title text-[17px] mb-2">{tr("Practise these again")}</p>
             <ul className="divide-y divide-surface-border">
-              {scores
-                .filter(({ r }) => r && (!r.right || r.helped || r.tries > 1))
-                .map(({ a, r }) => (
-                  <li key={a} className="py-2.5">
-                    <p className="text-[14px] font-semibold text-ink">
-                      {tr("Ayah {n}", { n: a })} · {r!.helped ? tr("heard from the qari") : tr("{count} try|{count} tries", { count: r!.tries })}
+              {again.map(({ i, r }) => (
+                <li key={i} className="py-2.5">
+                  <p className="text-[14px] font-semibold text-ink">
+                    {where(seq[i])} · {r!.helped ? tr("heard from the qari") : tr("{count} try|{count} tries", { count: r!.tries })}
+                  </p>
+                  {r!.missed.length > 0 && (
+                    <p className="font-arabic text-[20px] text-red-700 dark:text-red-300 mt-1" dir="rtl" lang="ar">
+                      {r!.missed.join(" ")}
                     </p>
-                    {r!.missed.length > 0 && (
-                      <p className="font-arabic text-[20px] text-red-700 dark:text-red-300 mt-1" dir="rtl" lang="ar">
-                        {r!.missed.join(" ")}
-                      </p>
-                    )}
-                  </li>
-                ))}
+                  )}
+                </li>
+              ))}
             </ul>
           </div>
         )}
@@ -426,48 +597,71 @@ export function SubacPractice() {
             {tr("Again")}
           </button>
           <button type="button" onClick={() => setPhase("setup")} className="btn btn-secondary">
-            {tr("Another surah")}
+            {tr("Choose another")}
           </button>
         </div>
       </div>
     );
   }
 
-  // Running
-  const words = (text: string) => <AyahText text={text} />;
-  const yourTurn = reciterOf(ayah, from, first) === "student";
+  /* ── The session ── */
+  const yourTurn = step !== "bismillah" && whoRecites(idx, first) === "student";
+  const [s, a] = place;
   return (
     <div className="space-y-4">
       <div className="bg-surface-card rounded-3xl border border-surface-border shadow-card p-4">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="page-title text-[18px]">{surahName(surah)}</p>
-            <p className="text-[13px] text-ink-muted">{tr("Ayah {n} of {total}", { n: ayah, total: to })}</p>
+            <p className="page-title text-[18px]">{where(place)}</p>
+            <p className="text-[13px] text-ink-muted">{tr("Ayah {n} of {total}", { n: idx + 1, total: seq.length })}</p>
           </div>
           <button type="button" onClick={stop} className="text-[13px] font-semibold text-ink-muted hover:text-ink">
             {tr("Stop")}
           </button>
         </div>
-        {/* One dot per ayah: the qari's grey, the student's by how it went. */}
-        <div className="flex flex-wrap gap-1.5 mt-3" dir="ltr" aria-hidden>
-          {Array.from({ length: to - from + 1 }, (_, i) => from + i).map((a) => {
-            const r = results[a];
-            const qari = reciterOf(a, from, first) === "qari";
-            const tone = qari
-              ? "bg-slate-300 dark:bg-slate-600"
-              : !r
-                ? "bg-surface-bg border border-surface-border"
-                : r.right && !r.helped && r.tries === 1
-                  ? "bg-green-500"
-                  : r.right
-                    ? "bg-amber-400"
-                    : "bg-red-400";
-            return <span key={a} className={`w-3.5 h-3.5 rounded-full ${tone} ${a === ayah ? "ring-2 ring-brand-navy ring-offset-1" : ""}`} />;
-          })}
-        </div>
+        {seq.length <= MAX_DOTS ? (
+          // One dot per ayah: the qari's grey, the student's by how it went.
+          <div className="flex flex-wrap gap-1.5 mt-3" dir="ltr" aria-hidden>
+            {seq.map((_, i) => {
+              const r = results[i];
+              const tone =
+                whoRecites(i, first) === "qari"
+                  ? "bg-slate-300 dark:bg-slate-600"
+                  : !r
+                    ? "bg-surface-bg border border-surface-border"
+                    : r.right && !r.helped && r.tries === 1
+                      ? "bg-green-500"
+                      : r.right
+                        ? "bg-amber-400"
+                        : "bg-red-400";
+              return <span key={i} className={`w-3.5 h-3.5 rounded-full ${tone} ${i === idx ? "ring-2 ring-brand-navy ring-offset-1" : ""}`} />;
+            })}
+          </div>
+        ) : (
+          <div className="mt-3 h-2.5 rounded-full bg-surface-bg overflow-hidden" dir="ltr" aria-hidden>
+            <div className="h-full bg-brand-navy rounded-full transition-all" style={{ width: `${(idx / seq.length) * 100}%` }} />
+          </div>
+        )}
       </div>
 
-      <div className={`rounded-3xl border shadow-card p-5 space-y-4 ${yourTurn ? "bg-surface-card border-brand-navy/30" : "bg-surface-card border-surface-border"}`}>
+      <div className={`rounded-3xl border shadow-card p-5 space-y-4 bg-surface-card ${yourTurn ? "border-brand-navy/30" : "border-surface-border"}`}>
+        {step === "bismillah" && (
+          <>
+            <div className="flex items-center gap-3">
+              <span className="text-3xl" aria-hidden>
+                🎧
+              </span>
+              <div>
+                <p className="page-title text-[18px]">{tr("Surah {name} begins", { name: surahName(s) })}</p>
+                <p className="text-[13px] text-ink-muted">{qari.name}</p>
+              </div>
+              {!qariFailed && <Bars />}
+            </div>
+            <AyahText text={textAt([1, 1])} />
+            {qariFailed && <QariFailed onCarryOn={() => goTo(idx, true)} />}
+          </>
+        )}
+
         {(step === "qari" || step === "replay") && (
           <>
             <div className="flex items-center gap-3">
@@ -476,31 +670,20 @@ export function SubacPractice() {
               </span>
               <div>
                 <p className="page-title text-[18px]">
-                  {step === "qari" ? tr("The qari recites ayah {n}", { n: ayah }) : tr("Listen, then try again")}
+                  {step === "qari" ? tr("The qari recites ayah {n}", { n: a }) : tr("Listen, then try again")}
                 </p>
-                <p className="text-[13px] text-ink-muted">{reciter.name}</p>
+                <p className="text-[13px] text-ink-muted">{qari.name}</p>
               </div>
               {!qariFailed && <Bars />}
             </div>
-            {words(textOf(ayah))}
-            {qariFailed && (
-              <div className="space-y-2">
-                <p className="text-[13px] text-amber-700 dark:text-amber-300">{tr("The qari's recording didn't play. Read the ayah, then carry on.")}</p>
-                <button
-                  type="button"
-                  onClick={() => (step === "qari" ? goTo(ayah + 1) : setStep(canHear ? "ready" : "self"))}
-                  className="btn btn-secondary"
-                >
-                  {tr("Carry on")}
-                </button>
-              </div>
-            )}
+            <AyahText text={textAt(place)} />
+            {qariFailed && <QariFailed onCarryOn={() => (step === "qari" ? goTo(idx + 1) : setStep(canHear ? "ready" : "self"))} />}
           </>
         )}
 
         {step === "ready" && (
           <>
-            <p className="page-title text-[20px] text-center">{tr("Your turn: ayah {n}", { n: ayah })}</p>
+            <p className="page-title text-[20px] text-center">{tr("Your turn: ayah {n}", { n: a })}</p>
             <div className="flex justify-center">
               <button
                 type="button"
@@ -518,13 +701,13 @@ export function SubacPractice() {
                 {peek ? tr("Hide the ayah") : tr("Stuck? Show the ayah")}
               </button>
             </div>
-            {peek && words(textOf(ayah))}
+            {peek && <AyahText text={textAt(place)} />}
           </>
         )}
 
         {step === "listening" && (
           <>
-            <p className="page-title text-[20px] text-center">{tr("Listening… recite ayah {n}", { n: ayah })}</p>
+            <p className="page-title text-[20px] text-center">{tr("Listening… recite ayah {n}", { n: a })}</p>
             <div className="flex justify-center">
               <span className="relative w-28 h-28 rounded-full bg-red-600 text-white text-5xl grid place-items-center shadow-lg">
                 <span className="absolute inset-0 rounded-full bg-red-500 animate-ping opacity-40" aria-hidden />
@@ -550,10 +733,10 @@ export function SubacPractice() {
               {check.right
                 ? tr("MashaAllah! That was right.")
                 : check.offTrack
-                  ? tr("That didn't sound like ayah {n}.", { n: ayah })
+                  ? tr("That didn't sound like ayah {n}.", { n: a })
                   : tr("Some words were missing.")}
             </p>
-            <AyahText text={textOf(ayah)} check={check} />
+            <AyahText text={textAt(place)} check={check} />
             {!check.right && (
               <>
                 <p className="text-[12px] text-ink-muted text-center">{tr("Red words weren't heard. It checks your words, not your tajweed.")}</p>
@@ -575,7 +758,7 @@ export function SubacPractice() {
 
         {step === "self" && (
           <>
-            <p className="page-title text-[20px] text-center">{tr("Your turn: ayah {n}", { n: ayah })}</p>
+            <p className="page-title text-[20px] text-center">{tr("Your turn: ayah {n}", { n: a })}</p>
             {!peek ? (
               <div className="text-center space-y-2">
                 <p className="text-[14px] text-ink-muted">{tr("Recite it out loud, then check yourself.")}</p>
@@ -585,13 +768,13 @@ export function SubacPractice() {
               </div>
             ) : (
               <>
-                {words(textOf(ayah))}
+                <AyahText text={textAt(place)} />
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => {
-                      record(ayah, (r) => ({ ...r, right: true, tries: r.tries + 1 }));
-                      goTo(ayah + 1);
+                      record(idx, (r) => ({ ...r, right: true, tries: r.tries + 1 }));
+                      goTo(idx + 1);
                     }}
                     className="btn btn-primary"
                   >
@@ -600,8 +783,8 @@ export function SubacPractice() {
                   <button
                     type="button"
                     onClick={() => {
-                      record(ayah, (r) => ({ ...r, tries: r.tries + 1, helped: true }));
-                      goTo(ayah + 1);
+                      record(idx, (r) => ({ ...r, tries: r.tries + 1, helped: true }));
+                      goTo(idx + 1);
                     }}
                     className="btn btn-secondary"
                   >
@@ -613,6 +796,18 @@ export function SubacPractice() {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+function QariFailed({ onCarryOn }: { onCarryOn: () => void }) {
+  const { tr } = useLanguage();
+  return (
+    <div className="space-y-2">
+      <p className="text-[13px] text-amber-700 dark:text-amber-300">{tr("The qari's recording didn't play. Read the ayah, then carry on.")}</p>
+      <button type="button" onClick={onCarryOn} className="btn btn-secondary">
+        {tr("Carry on")}
+      </button>
     </div>
   );
 }
@@ -644,7 +839,7 @@ function Bars() {
   return (
     <span className="ms-auto flex items-end gap-1 h-6" aria-hidden>
       {[0, 150, 300].map((d) => (
-        <span key={d} className="w-1.5 rounded-full bg-brand-navy animate-pulse" style={{ height: `${60 + (d / 15)}%`, animationDelay: `${d}ms` }} />
+        <span key={d} className="w-1.5 rounded-full bg-brand-navy animate-pulse" style={{ height: `${60 + d / 15}%`, animationDelay: `${d}ms` }} />
       ))}
     </span>
   );
