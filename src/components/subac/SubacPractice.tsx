@@ -8,7 +8,7 @@ import { JUZ_STARTS } from "@/data/juz-index";
 import { RUB_STARTS } from "@/data/hizb-quarters";
 import { RECITERS, getAudioSources } from "@/lib/recitation";
 import { QariPlayer, relayed, webAudioAvailable } from "@/lib/qariAudio";
-import { MicRecorder, quranVoice, voiceCheckPossible, voiceModelDownloaded, VOICE_MB, type Heard, type Verified, type VoiceState } from "@/lib/quranVoice";
+import { MicRecorder, RESTARTED, quranVoice, voiceCheckPossible, voiceModelDownloaded, VOICE_MB, type Heard, type Verified, type VoiceState } from "@/lib/quranVoice";
 import { pageOfPosition } from "@/lib/mushafPlan";
 import { QcfMushafPage, useCarriedWords, usePageLayout } from "@/components/QcfMushafPage";
 import {
@@ -190,6 +190,10 @@ export function SubacPractice() {
   const mic = useRef<MicRecorder | null>(null);
   /** Prepares the reference for the student's current or next ayah (set each render, called when the model becomes ready). */
   const prepareNext = useRef<() => void>(() => {});
+  /** Why the Qur'an checker stopped, while the device's own recognition stands in; "" when it's running. */
+  const [checkerStopped, setCheckerStopped] = useState("");
+  /** The checker is restarted by itself once a page; after that, by the button. */
+  const restartedOnce = useRef(false);
   const [results, setResults] = useState<Record<number, Result>>({});
   const [burst, setBurst] = useState(0);
 
@@ -226,15 +230,31 @@ export function SubacPractice() {
     const sync = () => {
       setVoiceState(voice.state);
       setVoiceProgress(voice.progress);
-      if (voice.state === "ready") prepareNext.current();
-      // The model couldn't load here: the device's own recognition, from
-      // the next turn on (or checking yourself, where there is none).
+      if (voice.state === "ready") {
+        // Back after a restart: the Qur'an checker hears the student again.
+        if (engineRef.current !== "model" && voiceCheckPossible()) {
+          engineRef.current = "model";
+          setEngine("model");
+          setCanHear(true);
+          setCheckerStopped("");
+        }
+        prepareNext.current();
+      }
+      // The checker stopped (it couldn't load, or the phone stopped it): the
+      // device's own recognition stands in, from the next turn on (or
+      // checking yourself, where there is none), and the checker is
+      // restarted once by itself.
       if (voice.state === "failed" && engineRef.current === "model") {
         const fallback: Engine | null = recognitionClass() ? "dictation" : null;
         engineRef.current = fallback;
         setEngine(fallback);
         setCanHear(fallback !== null);
+        setCheckerStopped(voice.failure || "stopped");
         mic.current?.close();
+        if (!restartedOnce.current) {
+          restartedOnce.current = true;
+          window.setTimeout(() => live.current && voice.restart(), 1500);
+        }
       }
     };
     const unsubscribe = voice.subscribe(sync);
@@ -763,12 +783,16 @@ export function SubacPractice() {
           judge(text, true);
         } catch (e) {
           if (!live.current) return;
-          // The model couldn't run here: the device's own recognition from now on.
+          // The model couldn't check it: the device's own recognition stands
+          // in while the checker restarts.
+          const reason = (e as Error).message;
           if (recognitionClass()) {
             engineRef.current = "dictation";
             setEngine("dictation");
           }
-          giveUp(tr("The Qur'an checker couldn't run on this device, so its own speech recognition is used instead. Tap the microphone and recite again."), `failed: ${(e as Error).message}`.slice(0, 120));
+          setCheckerStopped(reason || "stopped");
+          if (voice.state !== "failed" && reason !== RESTARTED) voice.restart();
+          giveUp(tr("The Qur'an checker couldn't run on this device, so its own speech recognition is used instead. Tap the microphone and recite again."), `failed: ${reason}`.slice(0, 120));
         }
       })
       .catch((e: Error) => {
@@ -1189,6 +1213,28 @@ export function SubacPractice() {
             <p className="text-[13px] text-ink-muted">{tr("Ayah {n} of {total}", { n: idx + 1, total: seq.length })}</p>
             {engine === "model" && voiceState === "loading" && (
               <p className="text-[12px] text-ink-muted tabular-nums">{tr("Getting the Qur'an checker ready… {percent}%", { percent: Math.round(voiceProgress * 100) })}</p>
+            )}
+            {checkerStopped && engine !== "model" && (
+              <div className="mt-1.5 space-y-1">
+                <p className="text-[12px] font-semibold text-amber-700 dark:text-amber-300">
+                  {voiceState === "loading"
+                    ? tr("Getting the Qur'an checker ready… {percent}%", { percent: Math.round(voiceProgress * 100) })
+                    : tr("The Qur'an checker stopped, so this device's own speech recognition is listening for now.")}
+                </p>
+                <p className="text-[11px] text-ink-muted" dir="ltr">{checkerStopped.slice(0, 140)}</p>
+                {voiceState === "failed" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCheckerStopped(tr("Restarting…"));
+                      quranVoice().restart();
+                    }}
+                    className="text-[12px] font-semibold text-brand-navy dark:text-brand-gold underline underline-offset-2"
+                  >
+                    {tr("Try the Qur'an checker again")}
+                  </button>
+                )}
+              </div>
             )}
           </div>
           <button type="button" onClick={stop} className="text-[13px] font-semibold text-ink-muted hover:text-ink">

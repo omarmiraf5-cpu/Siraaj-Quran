@@ -20,6 +20,8 @@ export const VOICE_REVISION = "5bd7cf8f87512f0f951b0a03b485ff1bb895cc23";
 export const VOICE_MB = 76;
 
 export type VoiceState = "idle" | "loading" | "ready" | "failed";
+/** What requests still waiting are told when the checker is restarted (not a failure of theirs). */
+export const RESTARTED = "restarted";
 export interface Heard {
   text: string;
   /** How long the model took, in milliseconds. */
@@ -114,6 +116,17 @@ class QuranVoice {
     this.changed();
   }
 
+  /** After a failure: a fresh worker, and the model loaded again (from the browser's cache). */
+  restart() {
+    this.worker?.terminate();
+    this.worker = null;
+    this.waiting.forEach((w) => w.reject(new Error(RESTARTED)));
+    this.waiting.clear();
+    this.chain = Promise.resolve();
+    this.state = "idle";
+    this.load();
+  }
+
   /** Starts the model loading (downloading the first time). Safe to call again. */
   load() {
     if (this.worker || typeof Worker === "undefined") return;
@@ -177,9 +190,34 @@ class QuranVoice {
               new Error(this.failure || `not loaded (${this.state})`)
             );
           const id = this.next++;
+          // A worker the phone has stopped (for memory, say) may never
+          // answer: once the model is loaded, no answer in good time is a
+          // failure, not an endless "Checking…".
+          const audio = message.audio as Float32Array | undefined;
+          const limit =
+            this.state === "ready"
+              ? 25000 + 3000 * (audio ? audio.length / 16000 : 20)
+              : 0;
+          const timer = limit
+            ? window.setTimeout(
+                () =>
+                  this.fail(
+                    `no answer in ${Math.round(limit / 1000)} s (${String(
+                      message.type
+                    )})`
+                  ),
+                limit
+              )
+            : 0;
           this.waiting.set(id, {
-            resolve: resolve as (answer: never) => void,
-            reject,
+            resolve: ((answer: never) => {
+              window.clearTimeout(timer);
+              (resolve as (a: never) => void)(answer);
+            }) as (answer: never) => void,
+            reject: (e: Error) => {
+              window.clearTimeout(timer);
+              reject(e);
+            },
           });
           this.worker.postMessage({ ...message, id }, transfer);
         })
