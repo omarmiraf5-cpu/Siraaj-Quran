@@ -1441,3 +1441,8 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .animate-pin-shake { animation: none; }
 }
+
+/* Subac: the moment before the qari recites a missed ayah, emptying. */
+@keyframes subac-countdown { from { width: 100%; } to { width: 0%; } }
+.subac-countdown { animation-name: subac-countdown; animation-timing-function: linear; animation-fill-mode: forwards; }
+@media (prefers-reduced-motion: reduce) { .subac-countdown { animation: none; width: 100%; } }

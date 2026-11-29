@@ -2542,4 +2542,8 @@ export const AR_PHRASES: Record<string, string | Plural> = {
   "Check myself instead": "أراجع نفسي بدلًا من ذلك",
   "Not working? Check myself": "لا يعمل؟ أراجع نفسي",
   "Recite your ayah. When you stop for 3 seconds, I'll take it and carry on.": "اقرأ آيتك. عندما تتوقف ثلاث ثوانٍ، سآخذها وأتابع.",
+  "The qari recites ayah {n} for you": "القارئ يقرأ لك الآية {n}",
+  "The qari will recite it for you, then carry on.": "سيقرؤها القارئ لك، ثم يتابع.",
+  "Try again myself": "أحاول بنفسي مرة أخرى",
+  "It was right": "كانت صحيحة",
 };

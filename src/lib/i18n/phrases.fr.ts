@@ -2542,4 +2542,8 @@ export const FR_PHRASES: Record<string, string | Plural> = {
   "Check myself instead": "Me vérifier moi-même",
   "Not working? Check myself": "Ça ne marche pas ? Me vérifier",
   "Recite your ayah. When you stop for 3 seconds, I'll take it and carry on.": "Récite ton verset. Quand tu t’arrêtes 3 secondes, je le prends et on continue.",
+  "The qari recites ayah {n} for you": "Le qari récite le verset {n} pour toi",
+  "The qari will recite it for you, then carry on.": "Le qari va le réciter pour toi, puis continuer.",
+  "Try again myself": "Je réessaie moi-même",
+  "It was right": "C’était juste",
 };

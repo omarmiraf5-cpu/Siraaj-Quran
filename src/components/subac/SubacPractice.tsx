@@ -96,6 +96,8 @@ const field =
 const SILENCE_MS = 3000;
 /** How long after the qari stops the microphone opens by itself. */
 const AUTO_LISTEN_MS = 600;
+/** How long a wrong ayah stays on screen, its missed words in red, before the qari recites it. */
+const CORRECT_MS = 3000;
 
 export function SubacPractice() {
   const { tr, language } = useLanguage();
@@ -254,7 +256,10 @@ export function SubacPractice() {
       right: r.right || c.right,
       missed: c.right ? [] : c.words.filter((w) => w.state === "missed").map((w) => w.shown),
     }));
+    // Right: on to the next. Wrong: the student sees what was missed, then
+    // the qari recites their ayah and carries on with his own.
     if (c.right) later(() => goTo(idx + 1), 1600);
+    else later(() => correct(), CORRECT_MS);
   };
 
   /**
@@ -408,15 +413,12 @@ export function SubacPractice() {
     return () => window.clearTimeout(t);
   }, [phase, step, idx]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const hearIt = () => {
+  /** The qari recites the ayah the student got wrong, then the session carries on with his. */
+  const correct = () => {
     clearTimers();
     record(idx, (r) => ({ ...r, helped: true }));
     setStep("replay");
-    play(place, () => {
-      setCheck(null);
-      autoListen.current = canHear === true;
-      setStep(canHear ? "ready" : "self");
-    });
+    play(place, () => goTo(idx + 1));
   };
 
   const markRight = () => {
@@ -812,7 +814,7 @@ export function SubacPractice() {
                     ? tr("Surah {name} begins", { name: surahName(place[0]) })
                     : step === "qari"
                       ? tr("The qari recites ayah {n}", { n: a })
-                      : tr("Listen, then try again")}
+                      : tr("The qari recites ayah {n} for you", { n: a })}
                 </p>
                 <p className="text-[13px] text-ink-muted">{qari.name}</p>
               </div>
@@ -821,7 +823,7 @@ export function SubacPractice() {
             {qariFailed && (
               <QariFailed
                 onCarryOn={() =>
-                  step === "bismillah" ? goTo(idx, true) : step === "qari" ? goTo(idx + 1) : setStep(canHear ? "ready" : "self")
+                  step === "bismillah" ? goTo(idx, true) : goTo(idx + 1)
                 }
               />
             )}
@@ -904,15 +906,17 @@ export function SubacPractice() {
                     {check.words.filter((w) => w.state === "missed").map((w) => w.shown).join(" ")}
                   </p>
                 )}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <p className="text-[13px] font-semibold text-ink">🎧 {tr("The qari will recite it for you, then carry on.")}</p>
+                {/* The 3 seconds before he does, running out. */}
+                <div className="h-1.5 rounded-full bg-surface-bg overflow-hidden" dir="ltr" aria-hidden>
+                  <div key={`${idx}-${results[idx]?.tries ?? 0}`} className="h-full bg-brand-navy rounded-full subac-countdown" style={{ animationDuration: `${CORRECT_MS}ms` }} />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
                   <button type="button" onClick={tryAgain} className="btn btn-primary">
-                    🎙️ {tr("Try again")}
-                  </button>
-                  <button type="button" onClick={hearIt} className="btn btn-secondary">
-                    🎧 {tr("Hear it from the qari")}
+                    🎙️ {tr("Try again myself")}
                   </button>
                   <button type="button" onClick={markRight} className="btn btn-ghost">
-                    {tr("It was right, carry on")}
+                    {tr("It was right")}
                   </button>
                 </div>
               </>
