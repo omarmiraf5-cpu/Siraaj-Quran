@@ -2541,4 +2541,5 @@ export const FR_PHRASES: Record<string, string | Plural> = {
   "The microphone is busy or missing.": "Le micro est occupé ou absent.",
   "Check myself instead": "Me vérifier moi-même",
   "Not working? Check myself": "Ça ne marche pas ? Me vérifier",
+  "Recite your ayah. When you stop for 3 seconds, I'll take it and carry on.": "Récite ton verset. Quand tu t’arrêtes 3 secondes, je le prends et on continue.",
 };

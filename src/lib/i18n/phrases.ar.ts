@@ -2541,4 +2541,5 @@ export const AR_PHRASES: Record<string, string | Plural> = {
   "The microphone is busy or missing.": "الميكروفون مشغول أو غير موجود.",
   "Check myself instead": "أراجع نفسي بدلًا من ذلك",
   "Not working? Check myself": "لا يعمل؟ أراجع نفسي",
+  "Recite your ayah. When you stop for 3 seconds, I'll take it and carry on.": "اقرأ آيتك. عندما تتوقف ثلاث ثوانٍ، سآخذها وأتابع.",
 };

@@ -92,8 +92,10 @@ function webkitOnly(): boolean {
 
 const field =
   "w-full min-h-11 bg-surface-card border border-surface-border rounded-2xl px-3 py-2.5 text-[15px] text-ink focus:outline-none focus:border-brand-navy focus:ring-2 focus:ring-brand-gold/35 transition";
-/** A pause this long after the last word heard ends the student's turn. */
-const SILENCE_MS = 2500;
+/** A pause this long after the last word heard ends the student's turn: the app takes the ayah and carries on. */
+const SILENCE_MS = 3000;
+/** How long after the qari stops the microphone opens by itself. */
+const AUTO_LISTEN_MS = 600;
 
 export function SubacPractice() {
   const { tr, language } = useLanguage();
@@ -123,6 +125,8 @@ export function SubacPractice() {
   const audio = useRef<HTMLAudioElement | null>(null);
   const rec = useRef<Recognition | null>(null);
   const stopRef = useRef<(() => void) | null>(null);
+  /** The student's turn has just come round: open the microphone without a tap. */
+  const autoListen = useRef(false);
   const timers = useRef<number[]>([]);
   const live = useRef(true);
 
@@ -211,6 +215,7 @@ export function SubacPractice() {
         setStep("qari");
         play(seq[i], () => goTo(i + 1));
       } else {
+        autoListen.current = canHear === true;
         setStep(canHear ? "ready" : "self");
       }
     },
@@ -252,7 +257,12 @@ export function SubacPractice() {
     if (c.right) later(() => goTo(idx + 1), 1600);
   };
 
-  const listen = () => {
+  /**
+   * Listens to the student's ayah until they have been quiet for
+   * SILENCE_MS. `carry` is what was heard before Safari stopped at a pause
+   * in the middle of the ayah; listening picks up again from there.
+   */
+  const listen = (carry = "", restarts = 0) => {
     const Rec = recognitionClass();
     if (!Rec) return;
     // Let go of the qari's audio first: on an iPhone or iPad, a page still
@@ -267,7 +277,7 @@ export function SubacPractice() {
     }
     setNotice("");
     setStuck(false);
-    setHeardSoFar("");
+    setHeardSoFar(carry);
     const r = new Rec();
     rec.current = r;
     r.lang = "ar-SA";
@@ -275,11 +285,13 @@ export function SubacPractice() {
     // it listens for one stretch of speech and ends at the pause after it.
     r.continuous = !webkitOnly();
     r.interimResults = true;
-    let finalText = "";
-    let latest = "";
+    let finalText = carry;
+    let latest = carry;
+    let lastWordAt = carry ? Date.now() : 0;
     let silence = 0;
     let failed = "";
     let ended = false;
+    let stoppedByUs = false;
     const quiet = () => {
       window.clearTimeout(silence);
       silence = window.setTimeout(() => stopNow(), SILENCE_MS);
@@ -287,6 +299,7 @@ export function SubacPractice() {
     // Ask it to stop, and if it never says it has (a browser can leave
     // recognition hanging), carry on as if it had.
     const stopNow = () => {
+      stoppedByUs = true;
       try {
         r.stop();
       } catch {}
@@ -299,6 +312,12 @@ export function SubacPractice() {
       window.clearTimeout(silence);
       stopRef.current = null;
       if (!live.current) return;
+      // Safari stopped by itself at a pause, before the student had been
+      // quiet for the full SILENCE_MS: they may be mid-ayah, so listen on.
+      if (!stoppedByUs && latest && restarts < 6 && Date.now() - lastWordAt < SILENCE_MS) {
+        listen(latest, restarts + 1);
+        return;
+      }
       if (!latest) {
         setNotice(failed ? whyFailed(failed) : tr("I didn't hear anything. Tap the microphone and recite again."));
         setStuck(true);
@@ -315,6 +334,7 @@ export function SubacPractice() {
         else interim += ` ${piece}`;
       }
       latest = `${finalText} ${interim}`.trim();
+      lastWordAt = Date.now();
       setHeardSoFar(latest);
       quiet();
     };
@@ -326,8 +346,13 @@ export function SubacPractice() {
     try {
       r.start();
       // Nothing heard at all for a while: stop rather than listen for ever.
-      silence = window.setTimeout(() => stopNow(), 8000);
+      // Picking up mid-ayah, the usual pause ends it.
+      silence = window.setTimeout(() => stopNow(), carry ? SILENCE_MS : 8000);
     } catch {
+      if (carry) {
+        judge(carry);
+        return;
+      }
       setNotice(tr("The microphone didn't start. Tap it again."));
       setStuck(true);
       setStep("ready");
@@ -370,8 +395,18 @@ export function SubacPractice() {
   const tryAgain = () => {
     clearTimers();
     setCheck(null);
-    setStep("ready");
+    listen();
   };
+
+  // On the student's turn the microphone opens by itself, a moment after
+  // the qari stops. A tap on the microphone still works, and after a failed
+  // attempt it waits for one.
+  useEffect(() => {
+    if (phase !== "running" || step !== "ready" || !autoListen.current) return;
+    autoListen.current = false;
+    const t = window.setTimeout(() => live.current && listen(), AUTO_LISTEN_MS);
+    return () => window.clearTimeout(t);
+  }, [phase, step, idx]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const hearIt = () => {
     clearTimers();
@@ -379,6 +414,7 @@ export function SubacPractice() {
     setStep("replay");
     play(place, () => {
       setCheck(null);
+      autoListen.current = canHear === true;
       setStep(canHear ? "ready" : "self");
     });
   };
@@ -808,7 +844,7 @@ export function SubacPractice() {
               </div>
               <button
                 type="button"
-                onClick={listen}
+                onClick={() => listen()}
                 aria-label={tr("Tap and recite")}
                 className="w-20 h-20 rounded-full bg-brand-navy text-white text-4xl shadow-lg active:scale-95 transition-transform flex-shrink-0"
               >
@@ -843,6 +879,7 @@ export function SubacPractice() {
             <p className="font-arabic text-[18px] text-ink-muted min-h-[1.6em]" dir="rtl" lang="ar">
               {heardSoFar}
             </p>
+            <p className="text-[12px] text-ink-muted">{tr("Recite your ayah. When you stop for 3 seconds, I'll take it and carry on.")}</p>
             <button type="button" onClick={checkMyself} className="text-[13px] font-semibold text-ink-muted underline underline-offset-2">
               {tr("Not working? Check myself")}
             </button>
