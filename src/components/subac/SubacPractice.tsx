@@ -87,11 +87,39 @@ function recognitionClass(): (new () => Recognition) | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-/** Safari's engine: every browser on an iPhone or iPad, and Safari on a Mac. */
+/** An iPhone or iPad, whatever the browser says it is (an iPad asks for desktop sites, so it says it's a Mac). */
+function appleTouch(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent;
+  return /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+}
+
+/**
+ * Safari's engine: every browser on an iPhone or iPad (Chrome, Firefox and
+ * Edge there are Safari underneath, as Apple requires), and Safari on a Mac.
+ */
 function webkitOnly(): boolean {
   if (typeof navigator === "undefined") return false;
   const ua = navigator.userAgent;
-  return /CriOS|FxiOS|EdgiOS/.test(ua) || (/AppleWebKit/.test(ua) && /Safari/.test(ua) && !/Chrome|Chromium|Edg|OPR|Android/.test(ua));
+  return appleTouch() || /CriOS|FxiOS|EdgiOS/.test(ua) || (/AppleWebKit/.test(ua) && /Safari/.test(ua) && !/Chrome|Chromium|Edg|OPR|Android/.test(ua));
+}
+
+/** The device and browser, for the details line: "ipad chrome", "computer chrome", "iphone safari". */
+function deviceLabel(): string {
+  const ua = navigator.userAgent;
+  const browser = /CriOS/.test(ua)
+    ? "chrome"
+    : /FxiOS/.test(ua)
+      ? "firefox"
+      : /EdgiOS|Edg\//.test(ua)
+        ? "edge"
+        : /Chrome|Chromium/.test(ua)
+          ? "chrome"
+          : /Safari/.test(ua)
+            ? "safari"
+            : "other";
+  const device = /iPhone|iPod/.test(ua) ? "iphone" : appleTouch() ? "ipad" : /Android/.test(ua) ? "android" : "computer";
+  return `${device} ${browser}`;
 }
 
 const field =
@@ -432,7 +460,7 @@ export function SubacPractice() {
           [
             failed || "no error",
             `${((Date.now() - startedAt) / 1000).toFixed(1)} s`,
-            webkitOnly() ? "safari" : "chrome",
+            deviceLabel(),
             `got: ${signs.join(" ") || "nothing"}`,
             `try ${retry + 1}`,
             qariVia.current ? `qari: ${qariVia.current}` : "",
