@@ -83,6 +83,16 @@ function recognitionClass(): (new () => Recognition) | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
+/** Tells Safari what the page's sound is for, where it lets a page say so. */
+function soundFor(type: "play-and-record" | "auto") {
+  try {
+    const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+    if (session) session.type = type;
+  } catch {
+    // Not offered here: nothing to set.
+  }
+}
+
 /** Safari's engine: every browser on an iPhone or iPad, and Safari on a Mac. */
 function webkitOnly(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -134,6 +144,39 @@ export function SubacPractice() {
   const openRef = useRef(false);
   /** Ends the running recognition on purpose: nothing it heard or didn't hear is acted on. */
   const cancelRef = useRef<(() => void) | null>(null);
+  /**
+   * On iPhone and iPad, the microphone held open for the whole session.
+   * Once the microphone has been used, the qari's audio interrupts it and
+   * it comes back recording silence: the first turn is heard, the next is
+   * not. With it held open, the sound stays set for recording and the
+   * qari plays alongside it rather than interrupting it. Where Safari
+   * lets a page say so, the sound is also set to play and record.
+   */
+  const micRef = useRef<MediaStream | null>(null);
+  const wantMic = useRef(false);
+  const holdMic = () => {
+    if (!webkitOnly() || typeof navigator === "undefined") return;
+    wantMic.current = true;
+    soundFor("play-and-record");
+    if (micRef.current?.getAudioTracks().some((t) => t.readyState === "live")) return;
+    micRef.current?.getTracks().forEach((t) => t.stop());
+    micRef.current = null;
+    if (!navigator.mediaDevices?.getUserMedia) return;
+    navigator.mediaDevices
+      .getUserMedia({ audio: true })
+      .then((stream) => {
+        if (live.current && wantMic.current && !micRef.current) micRef.current = stream;
+        else stream.getTracks().forEach((t) => t.stop());
+      })
+      .catch(() => {});
+  };
+  const releaseMic = () => {
+    if (!wantMic.current && !micRef.current) return;
+    wantMic.current = false;
+    micRef.current?.getTracks().forEach((t) => t.stop());
+    micRef.current = null;
+    soundFor("auto");
+  };
   /** The student's turn has just come round: open the microphone without a tap. */
   const autoListen = useRef(false);
   const timers = useRef<number[]>([]);
@@ -156,6 +199,8 @@ export function SubacPractice() {
       .catch(() => setLoadError(tr("Could not load the Quran text. Check your connection.")));
     return () => {
       live.current = false;
+      micRef.current?.getTracks().forEach((t) => t.stop());
+      micRef.current = null;
       timers.current.forEach((t) => window.clearTimeout(t));
       rec.current?.abort();
       audio.current?.pause();
@@ -205,6 +250,7 @@ export function SubacPractice() {
       clearTimers();
       if (i >= seq.length) {
         audio.current?.pause();
+        releaseMic();
         setPhase("done");
         setBurst((b) => b + 1);
         return;
@@ -234,6 +280,7 @@ export function SubacPractice() {
   const start = () => {
     // Made here, in the tap, so a phone lets it play from now on.
     if (!audio.current) audio.current = new Audio();
+    holdMic();
     try {
       localStorage.setItem(SETUP_KEY, JSON.stringify({ choice, first, qariId }));
     } catch {}
@@ -244,6 +291,7 @@ export function SubacPractice() {
 
   const stop = () => {
     clearTimers();
+    releaseMic();
     cancelRef.current?.();
     audio.current?.pause();
     setPhase("setup");
@@ -277,6 +325,8 @@ export function SubacPractice() {
   const listen = (carry = "", restarts = 0, retry = 0) => {
     const Rec = recognitionClass();
     if (!Rec) return;
+    // If iPad let go of the held microphone (a call, another app), take it again.
+    if (wantMic.current) holdMic();
     // Safari runs one recognition at a time; one not quite finished makes
     // the next end at once, having heard nothing. Close it first, give it a
     // moment, then start.
@@ -366,7 +416,11 @@ export function SubacPractice() {
           return;
         }
         setNotice(failed ? whyFailed(failed) : tr("I didn't hear anything. Tap the microphone and recite again."));
-        setDetails(`${failed || "no error"} · ${((Date.now() - startedAt) / 1000).toFixed(1)} s · ${webkitOnly() ? "safari" : "chrome"}`);
+        setDetails(
+          `${failed || "no error"} · ${((Date.now() - startedAt) / 1000).toFixed(1)} s · ${webkitOnly() ? "safari" : "chrome"} · mic ${
+            micRef.current?.getAudioTracks().some((t) => t.readyState === "live") ? "held" : "not held"
+          }`
+        );
         setStuck(true);
         setStep("ready");
         return;
