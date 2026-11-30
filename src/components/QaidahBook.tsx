@@ -22,8 +22,11 @@ import {
   AyahButton,
   RecitationBar,
   TileListenBar,
+  TileSpeakNote,
+  ayahTrack,
   ayahTrackId,
   playTracks,
+  speakTile,
   stopPlayback,
   stopPlaybackIn,
   tileTrack,
@@ -97,20 +100,25 @@ interface Picking {
 }
 
 /**
- * One tile of a row: a letter, a syllable, a word. With the teacher's
- * recording of it, tapping it plays it; while a teacher records the lesson
- * one by one, tapping it chooses it.
+ * One tile of a row: a letter, a syllable, a word. Tapping it reads it: the
+ * teacher's recording of it where there is one, else the reciter's ayah on
+ * an ayah's row, else the device's Arabic voice. While a teacher records the
+ * lesson one by one, tapping it chooses it.
  */
 function Tile({
   item,
   lessonKey,
   recording,
   picking,
+  ayah,
+  reciter,
 }: {
   item: string;
   lessonKey: string;
   recording?: QaidahRecording;
   picking?: Picking;
+  ayah?: Ayah;
+  reciter: Reciter;
 }) {
   const { t } = useLanguage();
   const now = usePlayback();
@@ -173,15 +181,37 @@ function Tile({
       </button>
     );
   }
+  // The words of an ayah are heard in the reciter's voice, the whole ayah.
+  if (ayah) {
+    const reciting = now.lesson === lessonKey && now.track === ayahTrackId(ayah);
+    return (
+      <button
+        ref={(el) => {
+          ref.current = el;
+        }}
+        type="button"
+        title={t("qaidah.playAyah")}
+        aria-pressed={reciting}
+        onClick={() => (reciting ? stopPlayback() : playTracks(lessonKey, [ayahTrack(reciter, ayah)]))}
+        className={`${className} hover:border-brand-gold/70`}
+      >
+        {item}
+      </button>
+    );
+  }
   return (
-    <span
+    <button
       ref={(el) => {
         ref.current = el;
       }}
-      className={className}
+      type="button"
+      title={t("qaidah.listenTile")}
+      aria-pressed={playing}
+      onClick={() => (playing ? stopPlayback() : speakTile(lessonKey, item))}
+      className={`${className} hover:border-brand-gold/70 active:scale-95 transition-transform`}
     >
       {item}
-    </span>
+    </button>
   );
 }
 
@@ -224,7 +254,7 @@ function LessonRow({
       {ayah && <AyahButton lesson={lessonKey} ayah={ayah} reciter={reciter} />}
       <div className="flex-1 min-w-0 flex flex-wrap gap-1.5 justify-center">
         {items.map((item, c) => (
-          <Tile key={c} item={item} lessonKey={lessonKey} recording={recordingOf(item)} picking={picking} />
+          <Tile key={c} item={item} lessonKey={lessonKey} recording={recordingOf(item)} picking={picking} ayah={ayah} reciter={reciter} />
         ))}
       </div>
     </div>
@@ -393,10 +423,12 @@ function LessonBody({
         />
       )}
 
-      {/* The teacher's tiles, one by one: tap one, or hear them all. */}
+      {/* The teacher's tiles, one by one: tap one, or hear them all. Without
+          them, a tap reads a tile in the device's Arabic voice. */}
       {tileRecordings.length > 0 && oneByOne === null && (
         <TileListenBar lesson={lessonKey} tracks={tileRecordings.map(tileTrack)} />
       )}
+      {tileRecordings.length === 0 && oneByOne === null && tiles.length > 0 && <TileSpeakNote lesson={lessonKey} />}
 
       {/* The rows themselves, right to left. */}
       <div className="mt-4 space-y-2.5">

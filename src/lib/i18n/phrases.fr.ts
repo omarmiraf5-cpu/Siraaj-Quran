@@ -2965,4 +2965,6 @@ export const FR_PHRASES: Record<string, string | Plural> = {
   "Every teacher hears their own students' tests. Examiners hear every student's, and so can the office.": "Chaque enseignant fait passer les tests de ses propres élèves. Les examinateurs font passer ceux de tous les élèves, tout comme le secrétariat.",
   "Only the student's teacher or an examiner can record a result": "Seuls l’enseignant de l’élève ou un examinateur peuvent enregistrer un résultat",
   "Only the student's teacher or an examiner can mark mistakes": "Seuls l’enseignant de l’élève ou un examinateur peuvent marquer des erreurs",
+  "Tap a box to hear it read.": "Touchez une case pour l’entendre lue.",
+  "This device has no Arabic voice to read it. Your teacher can record the lesson instead.": "Cet appareil n’a pas de voix arabe pour le lire. Votre enseignant peut enregistrer la leçon à la place.",
 };

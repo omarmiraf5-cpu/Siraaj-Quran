@@ -34,8 +34,8 @@ interface Playback {
   group: string | null;
   /** Still fetching it. */
   loading: boolean;
-  /** What wouldn't play, for a few seconds after: in which lesson, and an ayah or a tile. */
-  failed: { lesson: string; kind: "ayah" | "tile" } | null;
+  /** What wouldn't play, for a few seconds after: in which lesson, and an ayah, a tile, or the device's voice. */
+  failed: { lesson: string; kind: "ayah" | "tile" | "voice" } | null;
 }
 
 const IDLE: Playback = { lesson: null, track: null, group: null, loading: false, failed: null };
@@ -123,6 +123,7 @@ export function stopPlayback() {
   queue = null;
   attempt += 1;
   element?.pause();
+  stopSpeaking();
   if (state.lesson !== null) update({ lesson: null, track: null, group: null, loading: false });
 }
 
@@ -178,6 +179,101 @@ function playCurrent() {
       .catch(() => failed(which));
   };
   tryNext(0);
+}
+
+/* ── A tile read by the device's own Arabic voice ──
+   Where the teacher hasn't recorded a tile, tapping it still reads it: the
+   phone's or iPad's Arabic voice, slowly, each form in the tile in turn. */
+
+const ALIF = "\u0627";
+const YAA = "\u064A";
+const WAW = "\u0648";
+const FORMS = /[\u2003\s]+/;
+
+/**
+ * A tile as the voice should be given it: each form on its own, and the
+ * standing marks spelled out so they're read long (a voice reads a khari
+ * zabar, khari zer or ulta pesh as a short vowel, or not at all).
+ */
+export function forSpeech(item: string): string[] {
+  return item
+    .replace(/\u0670/g, `\u064E${ALIF}`)
+    .replace(/\u0656/g, `\u0650${YAA}`)
+    .replace(/\u0657/g, `\u064F${WAW}`)
+    .split(FORMS)
+    .filter(Boolean);
+}
+
+const synth = () => (typeof window !== "undefined" && "speechSynthesis" in window ? window.speechSynthesis : null);
+
+/**
+ * The device's Arabic voice: Saudi first, one on the device before one
+ * over the network. Undefined while the device hasn't said which voices it
+ * has (the language alone then picks one); null when it has none.
+ */
+function arabicVoice(): SpeechSynthesisVoice | null | undefined {
+  const s = synth();
+  if (!s) return null;
+  const voices = s.getVoices();
+  if (voices.length === 0) return undefined;
+  const ar = voices.filter((v) => v.lang.toLowerCase().replace("_", "-").startsWith("ar"));
+  if (ar.length === 0) return null;
+  const saudi = ar.filter((v) => /^ar[-_]sa/i.test(v.lang));
+  return saudi.find((v) => v.localService) ?? saudi[0] ?? ar.find((v) => v.localService) ?? ar[0];
+}
+// Asked early: a browser lists its voices only after it's first asked.
+if (typeof window !== "undefined") synth()?.getVoices();
+
+let speech = 0;
+function stopSpeaking() {
+  speech += 1;
+  const s = synth();
+  if (s && (s.speaking || s.pending)) s.cancel();
+}
+
+function voiceFailed(lesson: string) {
+  const failure = { lesson, kind: "voice" } as const;
+  update({ lesson: null, track: null, group: null, loading: false, failed: failure });
+  clearTimeout(failTimer);
+  failTimer = setTimeout(() => {
+    if (state.failed === failure) update({ failed: null });
+  }, 8000);
+}
+
+/** Reads a tile aloud in the device's Arabic voice, lighting it up meanwhile. */
+export function speakTile(lesson: string, item: string) {
+  stopPlayback();
+  document.querySelectorAll("audio").forEach((el) => el.pause());
+  clearTimeout(failTimer);
+  const s = synth();
+  const voice = arabicVoice();
+  if (!s || voice === null) {
+    voiceFailed(lesson);
+    return;
+  }
+  const mine = ++speech;
+  const id = tileTrackId(item);
+  update({ lesson, track: id, group: null, loading: false, failed: null });
+  const forms = forSpeech(item);
+  forms.forEach((form, i) => {
+    const u = new SpeechSynthesisUtterance(form);
+    u.lang = voice?.lang ?? "ar-SA";
+    if (voice) u.voice = voice;
+    // Slow, as a teacher reads to a beginner.
+    u.rate = 0.7;
+    if (i === forms.length - 1) {
+      u.onend = () => {
+        if (mine === speech && state.track === id) update({ lesson: null, track: null, group: null });
+      };
+    }
+    u.onerror = (e) => {
+      if (mine !== speech) return;
+      // Cancelled by the next tap: nothing went wrong.
+      if (e.error === "interrupted" || e.error === "canceled") return;
+      voiceFailed(lesson);
+    };
+    s.speak(u);
+  });
 }
 
 const RECITER_KEY = "mydiiwaan_qaidah_reciter";
@@ -341,6 +437,32 @@ export function TileListenBar({ lesson, tracks }: { lesson: string; tracks: Trac
           {t("qaidah.tileRecordingFailed")}
         </p>
       )}
+      <VoiceFailed lesson={lesson} />
     </div>
+  );
+}
+
+/** Over a lesson with nothing of the teacher's to hear: that tapping a tile reads it. */
+export function TileSpeakNote({ lesson }: { lesson: string }) {
+  const { tr } = useLanguage();
+  return (
+    <div className="mt-4 rounded-2xl border border-surface-border bg-surface-bg-warm px-3 py-2.5">
+      <p className="text-[12.5px] font-semibold text-ink flex items-center gap-1.5">
+        <IconSpeaker size={15} />
+        {tr("Tap a box to hear it read.")}
+      </p>
+      <VoiceFailed lesson={lesson} />
+    </div>
+  );
+}
+
+function VoiceFailed({ lesson }: { lesson: string }) {
+  const { tr } = useLanguage();
+  const now = usePlayback();
+  if (now.failed?.lesson !== lesson || now.failed.kind !== "voice") return null;
+  return (
+    <p role="alert" className="w-full mt-1 text-[12px] text-status-error-text">
+      {tr("This device has no Arabic voice to read it. Your teacher can record the lesson instead.")}
+    </p>
   );
 }
