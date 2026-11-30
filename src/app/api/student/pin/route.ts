@@ -3,6 +3,8 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isValidPin } from "@/lib/studentAuth";
 import { randomStudentPassword } from "@/lib/studentAuthServer";
+import { audit } from "@/lib/audit";
+import type { Db } from "@/lib/attendanceServer";
 
 // A student changing their own PIN: the one they have now, then a new one.
 // The office still reads the new one back to whoever forgets it, and their
@@ -30,7 +32,7 @@ export async function POST(req: NextRequest) {
   if (next === current) return NextResponse.json({ error: "Pick a PIN that's different from the one you have" }, { status: 400 });
 
   const admin = createAdminClient();
-  const { data: student } = await admin.from("students").select("id, pin").eq("profile_id", user.id).maybeSingle();
+  const { data: student } = await admin.from("students").select("id, pin, full_name, school_id").eq("profile_id", user.id).maybeSingle();
   if (!student) return NextResponse.json({ error: "Your school hasn't linked this sign-in to you" }, { status: 404 });
   if (!student.pin || student.pin !== current) {
     return NextResponse.json({ error: "That isn't your PIN now. Ask your teacher if you've forgotten it." }, { status: 400 });
@@ -43,5 +45,12 @@ export async function POST(req: NextRequest) {
   }
   await admin.auth.admin.updateUserById(user.id, { password: randomStudentPassword() });
   await admin.from("student_signin_guard").delete().eq("student_id", student.id);
+  await audit(
+    admin as unknown as Db,
+    { id: user.id, full_name: student.full_name as string, school_id: student.school_id as string },
+    "pin.changed",
+    student.full_name as string,
+    "Changed their own PIN"
+  );
   return NextResponse.json({ ok: true });
 }

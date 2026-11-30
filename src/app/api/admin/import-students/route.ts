@@ -12,6 +12,8 @@ import { randomStudentPassword } from "@/lib/studentAuthServer";
 import { gradeLabel, isGrade } from "@/lib/grades";
 import { nameKey } from "@/lib/names";
 import { schoolTeacherProfiles } from "@/lib/schoolMemberships";
+import { phoneKey } from "@/lib/parentCodes";
+import { createCodeParent } from "@/lib/parentCodesServer";
 
 // A school's roster from a spreadsheet, a batch of rows at a time (Admin →
 // Students → Import): each child made a student with a sign-in PIN, put in
@@ -34,6 +36,9 @@ export interface ImportRow {
   halaqa: string;
   parentName: string;
   parentEmail: string;
+  /** A parent with no email, to give a family-code login (when the office asked for them). */
+  codeParentName?: string;
+  codeParentPhone?: string;
 }
 
 export interface RowResult {
@@ -47,6 +52,8 @@ export interface RowResult {
    *  login comes with a temporary password, in case the welcome email
    *  doesn't reach them. */
   parent?: { email: string; status: "created" | "linked" | "failed"; reason?: string; temp_password?: string };
+  /** A family-code login for a parent with no email: made now (with its code and PIN, to print) or already there. */
+  codeParent?: { name: string; status: "created" | "linked" | "failed"; code?: string; pin?: string; reason?: string };
 }
 
 const key = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
@@ -170,6 +177,32 @@ export async function POST(req: NextRequest) {
     const welcomes = parents.welcomes;
     const parentFor = (row: ImportRow, childName: string) => parents.forEmail(row.parentEmail, row.parentName, childName);
 
+    // Parents with no email, by name and phone: one family-code login each,
+    // however many of their children are in the sheet (or a batch before).
+    const codeParents = new Map<string, { id: string; code?: string; pin?: string }>();
+    const codeKey = (n: string, p: string) => `${key(n)}|${phoneKey(p)}`;
+    const codeParentFor = async (n: string, phone: string): Promise<NonNullable<RowResult["codeParent"]> & { id?: string }> => {
+      const k = codeKey(n, phone);
+      const had = codeParents.get(k);
+      if (had) return { name: n, status: "linked", id: had.id, code: had.code, pin: had.pin };
+      // Made by an earlier batch of this import, or before it.
+      const { data: existing } = await admin.from("parent_codes").select("profile_id, code, pin").eq("school_id", schoolId);
+      const ids = ((existing ?? []) as Array<{ profile_id: string; code: string; pin: string }>);
+      if (ids.length) {
+        const { data: people } = await admin.from("profiles").select("id, full_name, phone").in("id", ids.map((x) => x.profile_id));
+        const same = ((people ?? []) as Array<{ id: string; full_name: string; phone: string | null }>).find((p) => codeKey(p.full_name, p.phone ?? "") === k);
+        if (same) {
+          const c = ids.find((x) => x.profile_id === same.id)!;
+          codeParents.set(k, { id: same.id, code: c.code, pin: c.pin });
+          return { name: n, status: "linked", id: same.id, code: c.code, pin: c.pin };
+        }
+      }
+      const made = await createCodeParent(admin, schoolId, n, phone || null);
+      if ("error" in made) return { name: n, status: "failed", reason: made.error };
+      codeParents.set(k, { id: made.profile_id, code: made.code, pin: made.pin });
+      return { name: n, status: "created", id: made.profile_id, code: made.code, pin: made.pin };
+    };
+
     const results: RowResult[] = [];
     for (const row of rows) {
       const name = String(row?.name ?? "").trim().replace(/\s+/g, " ").slice(0, 120);
@@ -266,6 +299,15 @@ export async function POST(req: NextRequest) {
               ...(parent.password ? { temp_password: parent.password } : {}),
             };
           }
+        } else if (String(row.codeParentName ?? "").trim()) {
+          const n = String(row.codeParentName).replace(/\s+/g, " ").trim().slice(0, 120);
+          const cp = await codeParentFor(n, String(row.codeParentPhone ?? "").trim().slice(0, 40));
+          if (cp.id) {
+            const { error } = await admin.from("parent_students").insert({ parent_id: cp.id, student_id: student.id });
+            if (error && error.code !== "23505") throw error;
+          }
+          const { id: _id, ...shown } = cp;
+          result.codeParent = shown;
         }
         results.push(result);
       } catch (error) {

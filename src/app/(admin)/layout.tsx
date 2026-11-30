@@ -33,6 +33,13 @@ const NAV = [
     icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="M9 16l2 2 4-4"/></svg>,
   },
   {
+    href: "/admin/away",
+    labelKey: "nav.away",
+    art: "pin" as const,
+    // A pin on the map: who's somewhere else today.
+    icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Z"/><circle cx="12" cy="11" r="2.2"/></svg>,
+  },
+  {
     href: "/admin/staff-attendance",
     labelKey: "nav.staffAttendance",
     art: "clock" as const,
@@ -58,6 +65,19 @@ const NAV = [
     icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 6.5C10.5 5 8.5 4.4 4 4.4v13.2c4.5 0 6.5.6 8 2.1 1.5-1.5 3.5-2.1 8-2.1V4.4c-4.5 0-6.5.6-8 2.1Z"/><path d="m8.5 11 2 2 4-4"/></svg>,
   },
   {
+    href: "/admin/exams",
+    labelKey: "nav.exams",
+    art: "badge" as const,
+    // A clipboard with a tick: an exam marked.
+    icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 3h6l1 3H8z"/><rect x="5" y="5" width="14" height="16" rx="2"/><path d="m9 13 2 2 4-4"/></svg>,
+  },
+  {
+    href: "/admin/reports",
+    labelKey: "nav.reports",
+    art: "document" as const,
+    icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>,
+  },
+  {
     href: "/admin/class-work",
     labelKey: "nav.classWork",
     art: "document" as const,
@@ -75,6 +95,13 @@ const NAV = [
     labelKey: "nav.announcements",
     art: "megaphone" as const,
     icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>,
+  },
+  {
+    href: "/admin/audit",
+    labelKey: "nav.audit",
+    art: "track" as const,
+    // A shield with lines: what was changed, kept safe.
+    icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="M9 12h6M9 15.5h4"/></svg>,
   },
   {
     href: "/admin/calendar",

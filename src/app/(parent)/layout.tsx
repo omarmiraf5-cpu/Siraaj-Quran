@@ -5,6 +5,15 @@ import { PageFade } from "@/components/motion-ui";
 import { useSignInGuard } from "@/hooks/useSignInGuard";
 import { useRequirePasswordChange } from "@/hooks/useRequirePasswordChange";
 import { useMyChildren } from "@/hooks/useMyChildren";
+import { useSchoolSwitches } from "@/hooks/useSchoolSwitches";
+
+// Quarterly exams, for a school that runs them: bookings and released results.
+const EXAMS = {
+  href: "/parent/exams",
+  labelKey: "nav.exams",
+  art: "badge" as const,
+  icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 3h6l1 3H8z"/><rect x="5" y="5" width="14" height="16" rx="2"/><path d="m9 13 2 2 4-4"/></svg>,
+};
 
 const NAV = [
   {
@@ -87,7 +96,10 @@ export default function ParentLayout({ children }: { children: React.ReactNode }
   const { blocked } = useSignInGuard();
   const { role } = useMyChildren();
   const back = role === "teacher" || role === "admin" ? BACK[role] : null;
-  const items = back ? [...NAV.slice(0, -1), back, NAV[NAV.length - 1]] : NAV;
+  const { exams_enabled } = useSchoolSwitches("parent");
+  const afterAttendance = NAV.findIndex((n) => n.href === "/parent/attendance") + 1;
+  const nav = exams_enabled ? [...NAV.slice(0, afterAttendance), EXAMS, ...NAV.slice(afterAttendance)] : NAV;
+  const items = back ? [...nav.slice(0, -1), back, nav[nav.length - 1]] : nav;
 
   return (
     <div className="flex min-h-screen bg-surface-bg">

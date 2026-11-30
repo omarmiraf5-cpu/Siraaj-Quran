@@ -30,7 +30,7 @@ export async function requireAdmin(supabase: SessionDb) {
 
   const { data: caller, error: callerError } = await supabase
     .from("profiles")
-    .select("role, school_id")
+    .select("role, school_id, full_name")
     .eq("id", user.id)
     .single();
 

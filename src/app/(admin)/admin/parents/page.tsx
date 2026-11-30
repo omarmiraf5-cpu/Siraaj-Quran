@@ -18,6 +18,7 @@ import { readCache, writeCache } from "@/lib/pageCache";
 import { welcomeNote } from "@/lib/welcomeNote";
 import { DeleteAccount, deleteAccount, saveAccount } from "@/components/DeleteAccount";
 import ParentImport from "@/components/ParentImport";
+import { FamilyCodeParents } from "@/components/FamilyCodeParents";
 import { useLanguage } from "@/components/LanguageProvider";
 import { phrase } from "@/lib/i18n/phrases";
 
@@ -314,6 +315,8 @@ export default function AdminParentsPage() {
       />
 
       {showImport && <ParentImport students={students} onDone={() => loadReal()} onClose={() => setShowImport(false)} />}
+
+      <FamilyCodeParents />
 
       {showForm && (
         <form onSubmit={addParent} className="card-quiet p-5 space-y-4">

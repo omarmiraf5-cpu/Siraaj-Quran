@@ -8,6 +8,9 @@ import { gradeLabel } from "@/lib/grades";
 import { download, fileNameFor, printPinSheet } from "@/lib/sheetTools";
 import { useLanguage } from "@/components/LanguageProvider";
 import { phrase } from "@/lib/i18n/phrases";
+import { FIELD_LABEL, ROSTER_FIELDS, type RosterColumns, type RosterMapping } from "@/lib/rosterColumns";
+import { printParentCards } from "@/lib/parentCards";
+import { phoneKey } from "@/lib/parentCodes";
 
 // The office bringing in its students from the spreadsheet it already keeps:
 // read, checked over, then sent a batch at a time so a school of hundreds
@@ -22,6 +25,9 @@ interface SheetRow {
   halaqa: string;
   parentName: string;
   parentEmail: string;
+  /** A parent with no email (their name, and phone): for a family-code login. */
+  parentContactName?: string;
+  parentPhone?: string;
 }
 interface RowResult {
   status: "added" | "skipped" | "failed";
@@ -30,6 +36,7 @@ interface RowResult {
   pin?: string;
   reason?: string;
   parent?: { email: string; status: "created" | "linked" | "failed"; reason?: string; temp_password?: string };
+  codeParent?: { name: string; status: "created" | "linked" | "failed"; code?: string; pin?: string; reason?: string };
 }
 
 const BATCH = 20;
@@ -65,7 +72,13 @@ export default function StudentImport({
   const { agreements, accept, error: consentError } = useAgreements(true);
   const needsConsent = !!agreements?.available && !agreements.consentConfirmed;
   const [consentTick, setConsentTick] = useState(false);
-  const [phase, setPhase] = useState<"pick" | "preview" | "importing" | "done">("pick");
+  const [phase, setPhase] = useState<"pick" | "map" | "preview" | "importing" | "done">("pick");
+  // The file as chosen, to read again with columns matched by hand.
+  const [file, setFile] = useState<File | null>(null);
+  const [columns, setColumns] = useState<RosterColumns | null>(null);
+  const [mapping, setMapping] = useState<RosterMapping | null>(null);
+  // Parents with no email: give them family-code logins to print.
+  const [codeLogins, setCodeLogins] = useState(true);
   const [fileName, setFileName] = useState("");
   const [rows, setRows] = useState<SheetRow[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -75,18 +88,30 @@ export default function StudentImport({
   const [progress, setProgress] = useState(0);
   const [results, setResults] = useState<RowResult[]>([]);
 
-  const read = async (file: File) => {
+  const read = async (file: File, matched?: RosterMapping) => {
     setReading(true);
     setError(null);
     try {
       const form = new FormData();
       form.append("file", file);
+      if (matched) form.append("mapping", JSON.stringify(matched));
       const res = await fetch("/api/onboard/parse-roster", { method: "POST", body: form });
       const body = await res.json();
+      setFile(file);
+      setFileName(file.name);
+      if (body.columns) {
+        setColumns(body.columns as RosterColumns);
+        setMapping((body.columns as RosterColumns).mapping);
+      }
+      // A layout it couldn't read on its own: the office matches the columns.
+      if (!res.ok && body.columns) {
+        setError(tr(body.error ?? "Couldn't read that file"));
+        setPhase("map");
+        return;
+      }
       if (!res.ok) throw new Error(body.error ?? phrase("Couldn't read that file"));
       setRows(body.students as SheetRow[]);
       setWarnings(((body.warnings ?? []) as string[]).filter((w) => !/Age|age by hand|next step/.test(w)));
-      setFileName(file.name);
       setPhase("preview");
     } catch (e) {
       setError(e instanceof Error ? tr(e.message) : tr("Couldn't read that file"));
@@ -148,6 +173,7 @@ export default function StudentImport({
       halaqa: r.halaqa,
       parentName: r.parentName,
       parentEmail: r.parentEmail,
+      ...(codeLogins && !r.parentEmail && r.parentContactName ? { codeParentName: r.parentContactName, codeParentPhone: r.parentPhone ?? "" } : {}),
     }));
     for (let i = 0; i < toSend.length; i += BATCH) {
       const batch = toSend.slice(i, i + BATCH);
@@ -194,6 +220,17 @@ export default function StudentImport({
   const parentProblems = results.filter((r) => r.parent?.status === "failed");
 
   const printPins = () => printPinSheet(schoolName, added, newParents);
+  // Family-code logins made by this import, with their children, for the cards.
+  const codeCards = [...results
+    .filter((r) => r.codeParent?.code && r.codeParent.pin)
+    .reduce((m, r) => {
+      const k = r.codeParent!.code!;
+      const had = m.get(k);
+      m.set(k, { name: r.codeParent!.name, code: k, pin: r.codeParent!.pin!, children: [...(had?.children ?? []), r.name] });
+      return m;
+    }, new Map<string, { name: string; code: string; pin: string; children: string[] }>())
+    .values()];
+  const noEmailParents = new Set(rows.filter((r) => !r.parentEmail && r.parentContactName).map((r) => `${key(r.parentContactName!)}|${phoneKey(r.parentPhone)}`)).size;
 
   const downloadResults = () =>
     download(fileNameFor(schoolName, "import"), [
@@ -264,8 +301,80 @@ export default function StudentImport({
         </div>
       )}
 
+      {phase === "map" && columns && mapping && (
+        <div className="space-y-4" data-section="match-columns">
+          <div className="rounded-2xl border border-amber-300/70 bg-amber-50 dark:bg-amber-950/20 p-4 text-[13px] text-amber-900 dark:text-amber-200">
+            <p className="font-semibold">{tr("Match the columns in {file}", { file: fileName })}</p>
+            <p className="mt-0.5">{tr("Tell the import which of your columns holds what. Leave out what your sheet doesn't have.")}</p>
+            {error && <p className="mt-1">{error}</p>}
+          </div>
+          <label className="block max-w-xs">
+            <span className="block text-[12px] font-semibold text-ink-muted mb-1.5">{tr("The headings are on row")}</span>
+            <select
+              value={mapping.header_row}
+              onChange={(e) => {
+                const header_row = Number(e.target.value);
+                setMapping({ ...mapping, header_row });
+                if (file) read(file, { ...mapping, header_row });
+              }}
+              className="w-full bg-surface-card border border-surface-border rounded-xl px-3 py-2.5 text-[14px] text-ink"
+            >
+              {Array.from({ length: 10 }, (_, i) => (
+                <option key={i} value={i}>
+                  {i + 1}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="grid sm:grid-cols-2 gap-3">
+            {ROSTER_FIELDS.map((f) => (
+              <label key={f} className="block">
+                <span className="block text-[12px] font-semibold text-ink-muted mb-1.5">{tr(FIELD_LABEL[f])}</span>
+                <select
+                  value={mapping[f]}
+                  onChange={(e) => setMapping({ ...mapping, [f]: Number(e.target.value) })}
+                  className="w-full bg-surface-card border border-surface-border rounded-xl px-3 py-2.5 text-[14px] text-ink"
+                >
+                  <option value={-1}>{tr("— not in my sheet —")}</option>
+                  {columns.headers.map((h, i) => (
+                    <option key={i} value={i}>
+                      {h || tr("Column {n}", { n: i + 1 })}
+                      {columns.sample[0]?.[i] ? ` (${columns.sample[0][i].slice(0, 24)})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              disabled={reading || !file || (mapping.name === -1 && mapping.first_name === -1)}
+              onClick={() => file && read(file, mapping)}
+              className={button}
+            >
+              {reading ? tr("Reading…") : tr("Read the sheet with these columns")}
+            </button>
+            <button type="button" onClick={() => setPhase("pick")} className={ghost}>
+              {tr("Choose another file")}
+            </button>
+          </div>
+        </div>
+      )}
+
       {phase === "preview" && (
         <div className="space-y-4">
+          {columns && mapping && (
+            <p className="text-[12px] text-ink-muted" data-section="columns-read">
+              {tr("Read from your columns:")}{" "}
+              {ROSTER_FIELDS.filter((f) => mapping[f] !== -1)
+                .map((f) => `${tr(FIELD_LABEL[f])} ← “${columns.headers[mapping[f]] || tr("Column {n}", { n: mapping[f] + 1 })}”`)
+                .join(" · ")}{" "}
+              <button type="button" onClick={() => setPhase("map")} className="font-semibold underline underline-offset-2">
+                {tr("Change")}
+              </button>
+            </p>
+          )}
           <div className="rounded-2xl bg-surface-bg-warm border border-surface-border p-4 text-[13px] text-ink space-y-1">
             <p>
               <strong>{rows.length}</strong>{" "}{tr("students in")}{" "}<span className="text-ink-muted">{fileName}</span>
@@ -357,6 +466,11 @@ export default function StudentImport({
                           <span className="block text-ink">{r.parentName || "—"}</span>
                           <span className="block text-[11px]">{r.parentEmail}</span>
                         </>
+                      ) : r.parentContactName ? (
+                        <>
+                          <span className="block text-ink">{r.parentContactName}</span>
+                          <span className="block text-[11px]">{r.parentPhone || tr("no email")}</span>
+                        </>
                       ) : (
                         "—"
                       )}
@@ -367,6 +481,15 @@ export default function StudentImport({
             </table>
             {rows.length > 8 && <p className="text-[11.5px] text-ink-muted mt-1.5 px-1">{tr("…and {n} more.", { n: rows.length - 8 })}</p>}
           </div>
+
+          {noEmailParents > 0 && (
+            <label className="flex items-start gap-2.5 text-[13px] text-ink rounded-xl border border-surface-border p-3" data-section="code-logins">
+              <input type="checkbox" checked={codeLogins} onChange={(e) => setCodeLogins(e.target.checked)} className="mt-0.5 w-4 h-4 accent-emerald-700 flex-shrink-0" />
+              <span>
+                {tr("Make family-code logins for the {count} parents with no email, to print on cards.", { count: noEmailParents })}
+              </span>
+            </label>
+          )}
 
           {needsConsent && (
             <label className="flex items-start gap-2.5 text-[13px] text-ink rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/25 dark:border-amber-800/40 p-3" data-section="consent">
@@ -447,6 +570,11 @@ export default function StudentImport({
                 {added.length > 0 && (
                   <button type="button" onClick={printPins} className={button}>
                     {tr("Print the PIN list")}
+                  </button>
+                )}
+                {codeCards.length > 0 && (
+                  <button type="button" onClick={() => printParentCards(schoolName, codeCards, tr)} className={button}>
+                    {tr("Print {count} family-code cards", { count: codeCards.length })}
                   </button>
                 )}
                 <button type="button" onClick={downloadResults} className={ghost}>

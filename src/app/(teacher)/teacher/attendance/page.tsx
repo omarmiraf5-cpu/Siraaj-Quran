@@ -30,6 +30,8 @@ import { PlanAlertBanner } from "@/components/yearly-plan-ui";
 import { myHalaqas, narrowToMine, type MyHalaqa } from "@/lib/teacherScope";
 import { useToast } from "@/components/Toast";
 import { PressButton } from "@/components/PressButton";
+import { NO_DETAIL, REASONS, REASON_LABEL, hhmm, type MarkDetail, type Reason } from "@/lib/absence";
+import { RegisterAwayNotes, useAwayToday } from "@/components/attendance/AwayToday";
 
 /** A child whose absences just reached a run long enough to tell home about. */
 interface LongAbsence {
@@ -146,6 +148,12 @@ export default function TeacherAttendancePage() {
   // Today's marks as they stand in the database: what a save changes is
   // worked out against these.
   const [savedMarks, setSavedMarks] = useState<Record<string, AttendanceStatus>>(seen?.savedMarks ?? {});
+  // A late arrival's time and reason, an early departure's: as they stand on
+  // the page, and as saved.
+  const [details, setDetails] = useState<Record<string, MarkDetail>>({});
+  const [savedDetails, setSavedDetails] = useState<Record<string, MarkDetail>>({});
+  // Whose "left early" line is open.
+  const [leftOpen, setLeftOpen] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -227,6 +235,19 @@ export default function TeacherAttendancePage() {
       }
       setHistory(byStudent);
       setSavedMarks(todayRecords);
+      // Today's late and early-departure details, once the update has added them.
+      const { data: detailRows } = await supabase
+        .from("attendance")
+        .select("student_id, arrived_at, late_reason, left_at, left_reason")
+        .eq("class_date", todayStr);
+      const todayDetails: Record<string, MarkDetail> = {};
+      for (const r of (detailRows ?? []) as Array<{ student_id: string; arrived_at: string | null; late_reason: Reason | null; left_at: string | null; left_reason: Reason | null }>) {
+        if (r.arrived_at || r.late_reason || r.left_at || r.left_reason) {
+          todayDetails[r.student_id] = { arrived_at: hhmm(r.arrived_at), late_reason: r.late_reason, left_at: hhmm(r.left_at), left_reason: r.left_reason };
+        }
+      }
+      setDetails(todayDetails);
+      setSavedDetails(todayDetails);
       restoreDraft(user.id, todayStr, todayRecords);
       writeCache<RegisterSnapshot>(SNAPSHOT_KEY, { today: todayStr, students: roster, history: byStudent, savedMarks: todayRecords, halaqas: shown });
     };
@@ -287,6 +308,9 @@ export default function TeacherAttendancePage() {
     });
   };
 
+  // What parents have said about today, by child.
+  const away = useAwayToday("teacher", isDemo, today);
+
   // The halaqa on screen, and its children, labelled with it.
   const halaqa = halaqas?.find((h) => h.id === halaqaId) ?? null;
   const roster = halaqa
@@ -296,7 +320,14 @@ export default function TeacherAttendancePage() {
   // Today's marks for just this halaqa, and the ones as saved.
   const here = Object.fromEntries(Object.entries(records).filter(([id]) => inRoster.has(id)));
   const savedHere = Object.fromEntries(Object.entries(savedMarks).filter(([id]) => inRoster.has(id)));
-  const unsaved = (id: string) => records[id] !== savedMarks[id];
+  const detailKey = (d: MarkDetail | undefined) => JSON.stringify(d ?? NO_DETAIL);
+  const detailChanged = (id: string) => detailKey(details[id]) !== detailKey(savedDetails[id]);
+  const unsaved = (id: string) => records[id] !== savedMarks[id] || (id in records && detailChanged(id));
+  const setDetail = (id: string, patch: Partial<MarkDetail>) => {
+    setSaved(false);
+    setDetails((all) => ({ ...all, [id]: { ...(all[id] ?? NO_DETAIL), ...patch } }));
+  };
+  const nowClock = () => new Date().toTimeString().slice(0, 5);
 
   const pickHalaqa = (id: string) => {
     setHalaqaId(id);
@@ -343,8 +374,9 @@ export default function TeacherAttendancePage() {
         body: JSON.stringify({
           date: today,
           // Just this halaqa's register: another halaqa's marks wait for its own save.
-          records: Object.fromEntries(Object.entries(here).filter(([id, status]) => savedHere[id] !== status)),
+          records: Object.fromEntries(Object.entries(here).filter(([id, status]) => savedHere[id] !== status || detailChanged(id))),
           cleared: Object.keys(savedHere).filter((id) => !(id in here)),
+          details: Object.fromEntries(Object.keys(here).filter((id) => details[id]).map((id) => [id, details[id]])),
         }),
       });
       // A gateway's error page isn't JSON; it's still a failed save.
@@ -366,6 +398,14 @@ export default function TeacherAttendancePage() {
       });
       const nextSaved = { ...Object.fromEntries(Object.entries(savedMarks).filter(([id]) => !inRoster.has(id))), ...here };
       setSavedMarks(nextSaved);
+      setSavedDetails((all) => {
+        const next = { ...all };
+        for (const id of inRoster) {
+          if (id in here && details[id]) next[id] = details[id];
+          else delete next[id];
+        }
+        return next;
+      });
       // The next visit opens on what was just saved.
       patchCache<RegisterSnapshot>(SNAPSHOT_KEY, { savedMarks: nextSaved });
       setSaved(true);
@@ -517,7 +557,8 @@ export default function TeacherAttendancePage() {
           return (
             // On a phone the four marks get their own line under the name, so
             // a long name and its details show in full.
-            <div key={s.id} className="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-2.5 px-3 py-3">
+            // A parent's report and the late or early details go on lines of their own.
+            <div key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-2.5 px-3 py-3">
               <div className="w-9 h-9 rounded-xl bg-brand-navy/10 text-brand-navy dark:text-brand-gold flex items-center justify-center font-bold text-xs flex-shrink-0">
                 {initials(s.name)}
               </div>
@@ -545,6 +586,25 @@ export default function TeacherAttendancePage() {
                   );
                 })}
               </div>
+              <RegisterAwayNotes reports={away.get(s.id) ?? []} />
+              <MarkDetails
+                status={records[s.id] ?? null}
+                detail={details[s.id] ?? NO_DETAIL}
+                leftOpen={Boolean(leftOpen[s.id]) || Boolean(details[s.id]?.left_at)}
+                onOpenLeft={() => {
+                  setLeftOpen((o) => ({ ...o, [s.id]: true }));
+                  if (!details[s.id]?.left_at) setDetail(s.id, { left_at: nowClock() });
+                }}
+                onCloseLeft={() => {
+                  setLeftOpen((o) => ({ ...o, [s.id]: false }));
+                  setDetail(s.id, { left_at: null, left_reason: null });
+                }}
+                onChange={(patch) => setDetail(s.id, patch)}
+                onLateShown={() => {
+                  if (!details[s.id]?.arrived_at) setDetail(s.id, { arrived_at: nowClock() });
+                }}
+                name={s.name}
+              />
             </div>
           );
         })}
@@ -614,6 +674,88 @@ export default function TeacherAttendancePage() {
                 )}
         </PressButton>
       </div>
+    </div>
+  );
+}
+
+const detailField =
+  "min-h-10 bg-surface-card border border-surface-border rounded-xl px-2.5 py-1.5 text-[13px] text-ink focus:outline-none focus:border-brand-navy";
+
+/**
+ * Under a child's name: when they came in, if late, and why; and when they
+ * left, if early, and why. The reasons are the school's four.
+ */
+function MarkDetails({
+  status,
+  detail,
+  leftOpen,
+  onOpenLeft,
+  onCloseLeft,
+  onChange,
+  onLateShown,
+  name,
+}: {
+  status: AttendanceStatus | null;
+  detail: MarkDetail;
+  leftOpen: boolean;
+  onOpenLeft: () => void;
+  onCloseLeft: () => void;
+  onChange: (patch: Partial<MarkDetail>) => void;
+  onLateShown: () => void;
+  name: string;
+}) {
+  const { tr } = useLanguage();
+  const late = status === "late";
+  const there = status === "present" || status === "late";
+  useEffect(() => {
+    if (late) onLateShown();
+  }, [late]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!there) return null;
+  const reasonSelect = (value: Reason | null, set: (r: Reason | null) => void, label: string) => (
+    <select value={value ?? ""} onChange={(e) => set((e.target.value || null) as Reason | null)} aria-label={label} className={detailField}>
+      <option value="">{tr("Reason…")}</option>
+      {REASONS.map((r) => (
+        <option key={r} value={r}>
+          {tr(REASON_LABEL[r])}
+        </option>
+      ))}
+    </select>
+  );
+  return (
+    <div className="w-full space-y-2 ps-12">
+      {late && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[12px] font-semibold text-attend-late-ink">{tr("Arrived at")}</span>
+          <input
+            type="time"
+            value={detail.arrived_at ?? ""}
+            onChange={(e) => onChange({ arrived_at: e.target.value || null })}
+            aria-label={`${tr("Arrived at")} — ${name}`}
+            className={detailField}
+          />
+          {reasonSelect(detail.late_reason, (r) => onChange({ late_reason: r }), `${tr("Why late")} — ${name}`)}
+        </div>
+      )}
+      {leftOpen ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[12px] font-semibold text-ink">{tr("Left early at")}</span>
+          <input
+            type="time"
+            value={detail.left_at ?? ""}
+            onChange={(e) => onChange({ left_at: e.target.value || null })}
+            aria-label={`${tr("Left early at")} — ${name}`}
+            className={detailField}
+          />
+          {reasonSelect(detail.left_reason, (r) => onChange({ left_reason: r }), `${tr("Why they left early")} — ${name}`)}
+          <button type="button" onClick={onCloseLeft} className="text-[12px] font-semibold text-ink-muted underline underline-offset-2">
+            {tr("Didn't leave early")}
+          </button>
+        </div>
+      ) : (
+        <button type="button" onClick={onOpenLeft} className="text-[12px] font-semibold text-ink-muted underline underline-offset-2 hover:text-ink">
+          {tr("Left early…")}
+        </button>
+      )}
     </div>
   );
 }

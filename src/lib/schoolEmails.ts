@@ -1,0 +1,198 @@
+import "server-only";
+
+import { emailButton, emailLayout, escapeHtml, sendEmailBatch, type OutgoingEmail } from "@/lib/email";
+import { EMAIL_FROM, SITE_URL } from "@/lib/site";
+import { greetingName } from "@/lib/names";
+import { STUDENT_EMAIL_DOMAIN } from "@/lib/studentAuth";
+import { PARENT_CODE_EMAIL_DOMAIN } from "@/lib/parentCodes";
+import type { Db } from "@/lib/attendanceServer";
+import { REASON_LABEL, type Reason } from "@/lib/absence";
+import { clock, longDate } from "@/lib/exams";
+
+/**
+ * The emails a school sends a child's parents about attendance and exams:
+ * marked absent or late, an exam booked (or moved), a reminder three days
+ * before, and the result once the office releases it. Sent from MyDiiwaan,
+ * with replies going to the school's office.
+ */
+
+export interface ParentContact {
+  id: string;
+  name: string;
+  email: string;
+}
+
+/** Each child's parents who can be emailed: an active login with a real address. */
+export async function parentContacts(admin: Db, studentIds: string[]): Promise<Map<string, ParentContact[]>> {
+  const out = new Map<string, ParentContact[]>();
+  if (studentIds.length === 0) return out;
+  const { data: links } = await admin.from("parent_students").select("parent_id, student_id").in("student_id", studentIds);
+  const linkRows = (links ?? []) as Array<{ parent_id: string; student_id: string }>;
+  if (linkRows.length === 0) return out;
+  const { data: people } = await admin
+    .from("profiles")
+    .select("id, full_name, email, active")
+    .in("id", [...new Set(linkRows.map((l) => l.parent_id))]);
+  const byId = new Map<string, ParentContact>();
+  for (const p of (people ?? []) as Array<{ id: string; full_name: string; email: string | null; active: boolean | null }>) {
+    const email = (p.email ?? "").trim();
+    if (p.active === false || !email.includes("@")) continue;
+    // Logins made for a PIN or a family code have no inbox behind them.
+    if (email.endsWith(`@${STUDENT_EMAIL_DOMAIN}`) || email.endsWith(`@${PARENT_CODE_EMAIL_DOMAIN}`)) continue;
+    byId.set(p.id, { id: p.id, name: p.full_name, email });
+  }
+  for (const l of linkRows) {
+    const p = byId.get(l.parent_id);
+    if (!p) continue;
+    const list = out.get(l.student_id) ?? [];
+    if (!list.some((x) => x.id === p.id)) list.push(p);
+    out.set(l.student_id, list);
+  }
+  return out;
+}
+
+/** Where replies go: the school's own address, else its first admin's. */
+export async function officeEmail(admin: Db, schoolId: string, schoolEmail: string | null): Promise<string | undefined> {
+  if (schoolEmail?.includes("@")) return schoolEmail;
+  const { data } = await admin.from("profiles").select("email").eq("school_id", schoolId).eq("role", "admin").limit(5);
+  const found = ((data ?? []) as Array<{ email: string | null }>).find((p) => p.email?.includes("@"));
+  return found?.email ?? undefined;
+}
+
+const para = "margin:10px 0 0;font-size:15px;line-height:1.55;color:#1f2430;";
+const quiet = `${para}color:#6b6f7a;`;
+
+function frame(eyebrow: string, title: string, greeting: string, lines: string[], button: { href: string; label: string } | null, school: string): string {
+  return emailLayout({
+    eyebrow: escapeHtml(eyebrow),
+    content: `<tr><td style="padding:26px 28px 24px;">
+    <div style="font-family:Georgia,'Times New Roman',serif;font-size:23px;line-height:1.25;color:#0e2347;">${escapeHtml(title)}</div>
+    <p style="margin:16px 0 0;font-size:15px;line-height:1.55;">${escapeHtml(greeting)}</p>
+    ${lines.map((l, i) => `<p style="${i === lines.length - 1 && lines.length > 1 ? quiet : para}">${l}</p>`).join("\n    ")}
+    ${button ? `<div style="margin-top:18px;">${emailButton(button.href, escapeHtml(button.label))}</div>` : ""}
+  </td></tr>`,
+    footer: `${escapeHtml(school)} · sent with MyDiiwaan · <a href="${SITE_URL}" style="color:#8a8d96;">mydiiwaan.com</a>`,
+  });
+}
+
+const greetingFor = (name: string) => {
+  const first = greetingName(name);
+  return first ? `Assalamu alaikum ${first},` : "Assalamu alaikum,";
+};
+const b = (s: string) => `<strong>${escapeHtml(s)}</strong>`;
+
+/* ── Attendance ── */
+
+export interface MarkEmail {
+  child: string;
+  status: "absent" | "late";
+  date: string;
+  arrivedAt: string | null;
+  reason: Reason | null;
+}
+
+export function attendanceMessage(school: string, to: ParentContact, m: MarkEmail, replyTo?: string): OutgoingEmail {
+  const day = longDate(m.date);
+  const greeting = greetingFor(to.name);
+  const reason = m.reason ? REASON_LABEL[m.reason] : null;
+  const what =
+    m.status === "absent"
+      ? `${m.child} was marked absent at ${school} today, ${day}.`
+      : `${m.child} arrived late at ${school} today, ${day}${m.arrivedAt ? `, at ${clock(m.arrivedAt)}` : ""}${reason ? ` (${reason.toLowerCase()})` : ""}.`;
+  const whatHtml =
+    m.status === "absent"
+      ? `${b(m.child)} was marked <strong>absent</strong> at ${escapeHtml(school)} today, ${escapeHtml(day)}.`
+      : `${b(m.child)} arrived <strong>late</strong> at ${escapeHtml(school)} today, ${escapeHtml(day)}${m.arrivedAt ? `, at ${escapeHtml(clock(m.arrivedAt))}` : ""}${reason ? ` (${escapeHtml(reason.toLowerCase())})` : ""}.`;
+  const next = m.status === "absent" ? "If you didn't know, or the school should know why, please reply to this email or report it in the parent portal." : "If there's anything the school should know, reply to this email.";
+  const title = m.status === "absent" ? `${m.child} was absent today` : `${m.child} was late today`;
+  return {
+    from: EMAIL_FROM,
+    to: to.email,
+    replyTo,
+    subject: `${school}: ${title}`,
+    text: [greeting, "", what, "", next, "", `${SITE_URL}/parent/attendance`, "", school].join("\n"),
+    html: frame("Attendance", title, greeting, [whatHtml, escapeHtml(next)], { href: `${SITE_URL}/parent/attendance`, label: "Open attendance" }, school),
+  };
+}
+
+/* ── Exams ── */
+
+export interface ExamEmail {
+  child: string;
+  juz: number;
+  date: string;
+  time: string | null;
+  examiner: string | null;
+}
+
+export function examBookedMessage(school: string, to: ParentContact, e: ExamEmail, moved: boolean, replyTo?: string): OutgoingEmail {
+  const greeting = greetingFor(to.name);
+  const when = `${longDate(e.date)}${e.time ? ` at ${clock(e.time)}` : ""}`;
+  const title = moved ? `${e.child}'s exam has moved` : `${e.child}'s exam is booked`;
+  const text = `${e.child}'s exam on Juz ${e.juz} is ${moved ? "now " : ""}on ${when}${e.examiner ? `, with ${e.examiner}` : ""}.`;
+  const html = `${b(e.child)}'s exam on ${b(`Juz ${e.juz}`)} is ${moved ? "now " : ""}on ${b(when)}${e.examiner ? `, with ${escapeHtml(e.examiner)}` : ""}.`;
+  const note = "You'll get a reminder three days before. The result comes once the school releases it.";
+  return {
+    from: EMAIL_FROM,
+    to: to.email,
+    replyTo,
+    subject: `${school}: ${title}`,
+    text: [greeting, "", text, "", note, "", `${SITE_URL}/parent/exams`, "", school].join("\n"),
+    html: frame("Exams", title, greeting, [html, escapeHtml(note)], { href: `${SITE_URL}/parent/exams`, label: "See the exam" }, school),
+  };
+}
+
+export function examReminderMessage(school: string, to: ParentContact, e: ExamEmail, replyTo?: string): OutgoingEmail {
+  const greeting = greetingFor(to.name);
+  const when = `${longDate(e.date)}${e.time ? ` at ${clock(e.time)}` : ""}`;
+  const title = `${e.child}'s exam is coming up`;
+  const text = `A reminder: ${e.child}'s exam on Juz ${e.juz} is on ${when}${e.examiner ? `, with ${e.examiner}` : ""}.`;
+  const html = `A reminder: ${b(e.child)}'s exam on ${b(`Juz ${e.juz}`)} is on ${b(when)}${e.examiner ? `, with ${escapeHtml(e.examiner)}` : ""}.`;
+  const note = "A little revision each day until then helps most.";
+  return {
+    from: EMAIL_FROM,
+    to: to.email,
+    replyTo,
+    subject: `${school}: ${title}`,
+    text: [greeting, "", text, "", note, "", school].join("\n"),
+    html: frame("Exams", title, greeting, [html, escapeHtml(note)], { href: `${SITE_URL}/parent/exams`, label: "See the exam" }, school),
+  };
+}
+
+export interface ResultEmail {
+  child: string;
+  juz: number;
+  score: number | null;
+  absent: boolean;
+  passMark: number;
+  comment: string | null;
+  period: string;
+}
+
+export function examResultMessage(school: string, to: ParentContact, r: ResultEmail, replyTo?: string): OutgoingEmail {
+  const greeting = greetingFor(to.name);
+  const passed = r.score !== null && r.score >= r.passMark;
+  const title = `${r.child}'s exam result`;
+  const result = r.absent
+    ? `${r.child} was absent from the exam on Juz ${r.juz} (${r.period}). The school will arrange a make-up.`
+    : `${r.child} scored ${r.score} out of 100 on Juz ${r.juz} (${r.period})${passed ? " — passed, MashaAllah." : `. The pass mark is ${r.passMark}; the school will arrange a make-up.`}`;
+  const resultHtml = r.absent
+    ? `${b(r.child)} was absent from the exam on ${b(`Juz ${r.juz}`)} (${escapeHtml(r.period)}). The school will arrange a make-up.`
+    : `${b(r.child)} scored ${b(`${r.score} out of 100`)} on ${b(`Juz ${r.juz}`)} (${escapeHtml(r.period)})${passed ? " — passed, MashaAllah." : `. The pass mark is ${r.passMark}; the school will arrange a make-up.`}`;
+  const lines = [resultHtml, ...(r.comment ? [`The examiner wrote: “${escapeHtml(r.comment)}”`] : []), escapeHtml("The report card is in the parent portal.")];
+  return {
+    from: EMAIL_FROM,
+    to: to.email,
+    replyTo,
+    subject: `${school}: ${title}`,
+    text: [greeting, "", result, ...(r.comment ? ["", `The examiner wrote: "${r.comment}"`] : []), "", `${SITE_URL}/parent/exams`, "", school].join("\n"),
+    html: frame("Exam result", title, greeting, lines, { href: `${SITE_URL}/parent/exams`, label: "See the report card" }, school),
+  };
+}
+
+/** Sends a batch; never throws (see sendEmailBatch). */
+export async function sendAll(what: string, emails: OutgoingEmail[]): Promise<{ sent: number; error?: string }> {
+  if (emails.length === 0) return { sent: 0 };
+  const r = await sendEmailBatch(what, () => emails);
+  return r.ok ? { sent: emails.length } : { sent: 0, error: r.reason };
+}

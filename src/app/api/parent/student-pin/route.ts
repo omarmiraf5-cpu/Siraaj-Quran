@@ -3,6 +3,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { studentLoginEmail, isValidPin } from "@/lib/studentAuth";
 import { randomStudentPassword } from "@/lib/studentAuthServer";
 import { createProvisionedUser } from "@/lib/accountProvisioning";
+import { audit } from "@/lib/audit";
+import type { Db } from "@/lib/attendanceServer";
 import { NextRequest, NextResponse } from "next/server";
 
 // A parent sets their own child's sign-in PIN — for a child who has forgotten
@@ -58,6 +60,14 @@ export async function POST(req: NextRequest) {
     if (updateError) throw updateError;
     // A new PIN starts with a clean slate of tries.
     await admin.from("student_signin_guard").delete().eq("student_id", student.id);
+    const { data: parent } = await admin.from("profiles").select("full_name").eq("id", user.id).maybeSingle();
+    await audit(
+      admin as unknown as Db,
+      { id: user.id, full_name: (parent?.full_name as string | null) ?? null, school_id: student.school_id as string },
+      "pin.reset",
+      student.full_name as string,
+      "Their parent set a new PIN"
+    );
     return NextResponse.json({ student_id: student.id }, { status: 200 });
   } catch (error) {
     console.error("Parent setting a student PIN:", error);

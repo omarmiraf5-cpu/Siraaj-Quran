@@ -13,6 +13,7 @@ import {
   type JuzContext,
 } from "@/lib/juzTestsServer";
 import { bookableDays, extraSlot, ISO_DATE, isTestDay, nextSlot, testDaysAfter } from "@/lib/juzTests";
+import { audit } from "@/lib/audit";
 
 /**
  * Booking Juz tests. A teacher books one of their students for a Juz on a
@@ -200,7 +201,7 @@ export async function DELETE(req: NextRequest) {
     const id = req.nextUrl.searchParams.get("id") ?? "";
     const { data: test } = await ctx.admin
       .from("juz_tests")
-      .select("id, school_id, student_id, result, cancelled_at")
+      .select("id, school_id, student_id, juz, test_date, result, cancelled_at")
       .eq("id", id)
       .maybeSingle();
     const ids = await bookableStudents(ctx);
@@ -211,6 +212,8 @@ export async function DELETE(req: NextRequest) {
     if (!test.cancelled_at) {
       const { error } = await ctx.admin.from("juz_tests").update({ cancelled_at: new Date().toISOString() }).eq("id", id);
       if (error) throw error;
+      const { data: who } = await ctx.admin.from("students").select("full_name").eq("id", test.student_id).maybeSingle();
+      await audit(ctx.admin, ctx.me, "juz_test.cancelled", (who?.full_name as string) ?? null, `Juz ${test.juz} test on ${test.test_date}`);
     }
     return NextResponse.json({ ok: true });
   } catch (error) {

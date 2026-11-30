@@ -18,6 +18,7 @@ import {
 } from "@/components/portal-ui";
 import { useLanguage } from "@/components/LanguageProvider";
 import { countLabel } from "@/lib/i18n/phrases";
+import { ParentAbsenceReports } from "@/components/attendance/ParentReports";
 
 export default function ParentAttendancePage() {
   const { t, language } = useLanguage();
@@ -76,6 +77,8 @@ export default function ParentAttendancePage() {
           />
         </div>
       )}
+
+      <ParentAbsenceReports childId={child.id} />
 
       {!ready && <LoadingNote>{t("common.loadingAttendance")}</LoadingNote>}
 

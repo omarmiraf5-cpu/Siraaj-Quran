@@ -6,6 +6,8 @@ import { requireAdmin } from "@/lib/adminAccounts";
 import { createProvisionedUser } from "@/lib/accountProvisioning";
 import { studentLoginEmail } from "@/lib/studentAuth";
 import { randomStudentPassword } from "@/lib/studentAuthServer";
+import { audit } from "@/lib/audit";
+import type { Db } from "@/lib/attendanceServer";
 
 // PINs for every student who can't sign in yet, a batch at a time: the
 // office presses one button and the Students page keeps asking until none
@@ -76,6 +78,16 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  const given = results.filter((r) => r.pin);
+  if (given.length) {
+    await audit(
+      admin as unknown as Db,
+      { id: auth.user.id, full_name: auth.caller.full_name as string | null, school_id: schoolId as string },
+      "pin.reset",
+      null,
+      `Gave PINs to ${given.length} student${given.length === 1 ? "" : "s"}: ${given.map((r) => r.name).join(", ")}`
+    );
+  }
   const done = new Set([...skip, ...results.filter((r) => r.error).map((r) => r.id)]);
   let rest = admin
     .from("students")

@@ -125,7 +125,7 @@ export interface NewNotification {
   school_id: string;
   recipient_id: string;
   student_id?: string | null;
-  kind: "absence_streak" | "staff_absence_report" | "account_deleted" | "deletion_request" | "milestone";
+  kind: "absence_streak" | "staff_absence_report" | "account_deleted" | "deletion_request" | "milestone" | "attendance_mark" | "absence_report" | "exam";
   title: string;
   body: string;
   dedupe_key: string;

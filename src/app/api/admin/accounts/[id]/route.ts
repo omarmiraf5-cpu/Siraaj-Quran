@@ -3,6 +3,8 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAdmin, schoolAccount } from "@/lib/adminAccounts";
 import { removeSchool, setActiveAt } from "@/lib/schoolMemberships";
+import { audit } from "@/lib/audit";
+import type { Db } from "@/lib/attendanceServer";
 
 // One teacher's or parent's account, from the office's Teachers and Parents
 // pages: renaming it, switching it off or back on, and deleting it.
@@ -48,6 +50,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const found = await schoolAccount(admin, auth.caller, id);
     if (found.error) return found.error;
     const { target } = found;
+    const who = { id: auth.user.id, full_name: auth.caller.full_name as string | null, school_id: auth.caller.school_id as string };
+    const changes = [
+      ...(patch.full_name !== undefined && patch.full_name !== target.full_name ? [`renamed from “${target.full_name}” to “${patch.full_name}”`] : []),
+      ...(patch.active !== undefined && patch.active !== target.active ? [patch.active ? "switched back on" : "switched off"] : []),
+    ];
+    const logIt = () =>
+      changes.length
+        ? audit(admin as unknown as Db, who, patch.active === false && patch.active !== target.active ? "account.switched_off" : "account.changed", patch.full_name ?? target.full_name, `Account ${changes.join(", ")}`)
+        : Promise.resolve();
 
     // A teacher at other schools too: their name is theirs everywhere, but
     // switched on or off is this school's own say. Their login is locked
@@ -66,6 +77,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           if (banError) console.error("Accounts: Supabase didn't take the switch", banError);
         }
       }
+      await logIt();
       return NextResponse.json({
         id,
         full_name: patch.full_name ?? target.full_name,
@@ -99,6 +111,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         );
       }
     }
+    await logIt();
     return NextResponse.json(updated);
   } catch (error) {
     console.error("Accounts: could not update", error);
@@ -122,6 +135,13 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
     const admin = createAdminClient();
     const found = await schoolAccount(admin, auth.caller, id);
     if (found.error) return found.error;
+    await audit(
+      admin as unknown as Db,
+      { id: auth.user.id, full_name: auth.caller.full_name as string | null, school_id: auth.caller.school_id as string },
+      "account.deleted",
+      found.target.full_name,
+      found.member ? "Taken off this school (their login stays at their other schools)" : "Account deleted"
+    );
     // A teacher at other schools too leaves this one only: their login,
     // and everything at their other schools, stay.
     if (found.member) {

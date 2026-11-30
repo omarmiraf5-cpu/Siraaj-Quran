@@ -18,6 +18,9 @@ import {
   type Db,
   type NewNotification,
 } from "@/lib/attendanceServer";
+import { cleanDetail, type MarkDetail } from "@/lib/absence";
+import { auditMany } from "@/lib/audit";
+import { attendanceMessage, officeEmail, parentContacts, sendAll } from "@/lib/schoolEmails";
 
 /**
  * Saving a day's register — and, once it is saved, telling a child's
@@ -35,7 +38,8 @@ import {
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const STATUSES: RegisterStatus[] = ["present", "late", "absent", "excused"];
 
-// POST { date, records: { [student_id]: "present" | "late" | "absent" | "excused" } }
+// POST { date, records: { [student_id]: "present" | "late" | "absent" | "excused" },
+//        cleared?: student_id[], details?: { [student_id]: { arrived_at, late_reason, left_at, left_reason } } }
 export async function POST(req: NextRequest) {
   const supabase = (await createClient()) as unknown as Db;
   const me = await requireMember(supabase, ["teacher", "admin"]);
@@ -72,6 +76,17 @@ export async function POST(req: NextRequest) {
     if (names.size !== ids.length) {
       return NextResponse.json({ error: "Some of those students aren't in your school" }, { status: 400 });
     }
+    // A late arrival's time and reason, and an early departure's, by child.
+    const details = (body.details && typeof body.details === "object" ? body.details : {}) as Record<string, unknown>;
+    const detailOf = (id: string, status: string): MarkDetail => cleanDetail(details[id], status);
+
+    // The day's marks before this save, whoever made them: what changed is
+    // what parents hear about and what the audit log keeps.
+    const service = createAdminClient() as unknown as Db;
+    const { data: beforeRows } = ids.length
+      ? await service.from("attendance").select("student_id, status").eq("school_id", me.school_id).eq("class_date", date).in("student_id", ids)
+      : { data: [] };
+    const before = new Map(((beforeRows ?? []) as Array<{ student_id: string; status: string }>).map((r) => [r.student_id, r.status]));
 
     // Marks are replaced rather than upserted: class_id is null on every row
     // here, and Postgres never treats two nulls as equal, so an upsert would
@@ -103,24 +118,113 @@ export async function POST(req: NextRequest) {
       if (deleteError) throw deleteError;
     }
     if (entries.length > 0) {
-      const { error: insertError } = await supabase.from("attendance").insert(
-        entries.map(([student_id, status]) => ({
-          student_id,
-          class_date: date,
-          status,
-          teacher_id: me.id,
-          school_id: me.school_id,
-        }))
-      );
+      const rows = entries.map(([student_id, status]) => ({
+        student_id,
+        class_date: date,
+        status,
+        teacher_id: me.id,
+        school_id: me.school_id,
+        ...detailOf(student_id, status),
+      }));
+      let { error: insertError } = await supabase.from("attendance").insert(rows);
+      // Before the update that adds the times and reasons: the marks alone.
+      if (insertError && (insertError.code === "42703" || insertError.code === "PGRST204")) {
+        ({ error: insertError } = await supabase
+          .from("attendance")
+          .insert(rows.map(({ arrived_at: _a, late_reason: _l, left_at: _t, left_reason: _r, ...mark }) => mark)));
+      }
       if (insertError) throw insertError;
     }
 
+    // Changes to marks already there, and marks taken off, for the audit log.
+    const changes = [
+      ...entries
+        .filter(([id, status]) => before.has(id) && before.get(id) !== status)
+        .map(([id, status]) => ({ action: "attendance.changed", subject: names.get(id) ?? null, summary: `${date}: ${before.get(id)} → ${status}` })),
+      ...(cleared ?? [])
+        .filter((id) => before.has(id) && !records[id])
+        .map((id) => ({ action: "attendance.cleared", subject: names.get(id) ?? null, summary: `${date}: ${before.get(id)} mark removed` })),
+    ];
+    await auditMany(service, me, changes);
+
     const absent = entries.filter(([, s]) => s === "absent").map(([id]) => id);
     const alerts = absent.length ? await alertLongAbsences(me, absent, names, date) : [];
-    return NextResponse.json({ ok: true, saved: entries.length, alerts });
+    // Newly absent or late, today: their parents get an email, where the school has them on.
+    const fresh = entries.filter(([id, s]) => (s === "absent" || s === "late") && before.get(id) !== s);
+    const emailed = fresh.length ? await emailParents(service, me, fresh, names, date, detailOf) : 0;
+    return NextResponse.json({ ok: true, saved: entries.length, alerts, emailed });
   } catch (error) {
     console.error("Attendance: could not save the register", error);
     return NextResponse.json({ error: "Could not save the register — please try again" }, { status: 500 });
+  }
+}
+
+/**
+ * An email to each parent of a child just marked absent or late — once per
+ * child, day and mark, whoever saves the register and however often, kept
+ * track of as a notice (which also shows in the parent's portal and on
+ * their phone). Only where the office has switched these emails on, and
+ * only for today's register: a mark put right later isn't news at home.
+ */
+async function emailParents(
+  service: Db,
+  me: { id: string; school_id: string },
+  fresh: Array<[string, string]>,
+  names: Map<string, string>,
+  date: string,
+  detailOf: (id: string, status: string) => MarkDetail
+): Promise<number> {
+  try {
+    const [{ data: school, error }, settings] = await Promise.all([
+      service.from("schools").select("name, email, attendance_emails").eq("id", me.school_id).maybeSingle(),
+      loadSchoolSettings(service, me.school_id),
+    ]);
+    if (error || school?.attendance_emails !== true || date !== schoolToday(settings)) return 0;
+    const contacts = await parentContacts(service, fresh.map(([id]) => id));
+    const notices: NewNotification[] = [];
+    for (const [sid, status] of fresh) {
+      const child = names.get(sid) ?? "Your child";
+      for (const p of contacts.get(sid) ?? []) {
+        notices.push({
+          school_id: me.school_id,
+          recipient_id: p.id,
+          student_id: sid,
+          kind: "attendance_mark" as NewNotification["kind"],
+          title: status === "absent" ? `${child} was absent today` : `${child} was late today`,
+          body: status === "absent" ? `${child} was marked absent on ${shortDate(date)}.` : `${child} arrived late on ${shortDate(date)}.`,
+          dedupe_key: `mark:${sid}:${date}:${status}`,
+        });
+      }
+    }
+    if (notices.length === 0) return 0;
+    // Claimed first: only the notices this save made new are emailed.
+    const { data: claimed, error: claimError } = await service
+      .from("notifications")
+      .upsert(notices, { onConflict: "recipient_id,dedupe_key", ignoreDuplicates: true })
+      .select("recipient_id, student_id, dedupe_key");
+    if (claimError) {
+      console.error("Attendance emails: could not record", claimError);
+      return 0;
+    }
+    const replyTo = await officeEmail(service, me.school_id, (school?.email as string | null) ?? null);
+    const emails = ((claimed ?? []) as Array<{ recipient_id: string; student_id: string; dedupe_key: string }>).flatMap((c) => {
+      const p = (contacts.get(c.student_id) ?? []).find((x) => x.id === c.recipient_id);
+      const status = c.dedupe_key.endsWith(":absent") ? "absent" : "late";
+      if (!p) return [];
+      const d = detailOf(c.student_id, status);
+      return [
+        attendanceMessage(
+          school!.name as string,
+          p,
+          { child: names.get(c.student_id) ?? "Your child", status, date, arrivedAt: d.arrived_at, reason: d.late_reason },
+          replyTo
+        ),
+      ];
+    });
+    return (await sendAll("Attendance emails", emails)).sent;
+  } catch (e) {
+    console.error("Attendance emails: failed", e);
+    return 0;
   }
 }
 

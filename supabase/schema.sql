@@ -2640,3 +2640,192 @@ create policy "Readers of a test read its mistakes" on juz_test_mistakes
   for select using (test_id in (select id from juz_tests));
 grant all on public.juz_test_examiners, public.juz_test_days, public.juz_tests, public.juz_test_mistakes to service_role;
 grant select on public.juz_test_examiners, public.juz_test_days, public.juz_tests, public.juz_test_mistakes to authenticated;
+
+-- ══════════════════════════════════════
+-- Attendance details, parents' absence reports, exams, audit log
+-- ══════════════════════════════════════
+
+-- A late arrival or an early departure, with the time and why.
+alter table attendance add column if not exists arrived_at time;
+alter table attendance add column if not exists late_reason text;
+alter table attendance add column if not exists left_at time;
+alter table attendance add column if not exists left_reason text;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'attendance_late_reason_check') then
+    alter table attendance add constraint attendance_late_reason_check
+      check (late_reason in ('sick', 'appointment', 'family', 'other'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'attendance_left_reason_check') then
+    alter table attendance add constraint attendance_left_reason_check
+      check (left_reason in ('sick', 'appointment', 'family', 'other'));
+  end if;
+end $$;
+
+-- The office's switches: an email to parents when their child is marked
+-- absent or late, and quarterly exams. Both off until the office turns them on.
+alter table schools add column if not exists attendance_emails boolean not null default false;
+alter table schools add column if not exists exams_enabled boolean not null default false;
+
+alter table notifications drop constraint if exists notifications_kind_check;
+alter table notifications add constraint notifications_kind_check
+  check (kind in ('absence_streak', 'staff_absence_report', 'account_deleted', 'deletion_request', 'milestone',
+                  'attendance_mark', 'absence_report', 'exam'));
+
+-- A parent telling the school their child will be away: a full day, late,
+-- collected early, out and back, or several days. The child's teachers see
+-- it on their list for the day and mark it seen; the parent sees that, and
+-- can change or cancel it until then.
+create table if not exists absence_reports (
+  id           uuid primary key default gen_random_uuid(),
+  school_id    uuid not null references schools(id) on delete cascade,
+  student_id   uuid not null references students(id) on delete cascade,
+  reported_by  uuid references profiles(id) on delete set null,
+  kind         text not null check (kind in ('full_day', 'late', 'early_pickup', 'leave_return', 'multi_day')),
+  start_date   date not null,
+  end_date     date not null,
+  -- late: when they'll arrive · early_pickup: when they'll be collected ·
+  -- leave_return: when they'll leave and come back.
+  arrive_time  time,
+  leave_time   time,
+  return_time  time,
+  reason       text not null check (reason in ('sick', 'appointment', 'family', 'other')),
+  note         text check (char_length(note) <= 500),
+  seen_by      uuid references profiles(id) on delete set null,
+  seen_at      timestamptz,
+  cancelled_at timestamptz,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now(),
+  constraint absence_reports_dates check (end_date >= start_date and end_date - start_date <= 60)
+);
+alter table absence_reports enable row level security;
+create index if not exists idx_absence_reports_school_dates on absence_reports(school_id, start_date, end_date);
+create index if not exists idx_absence_reports_student on absence_reports(student_id);
+
+-- Exams, four times a year: the office opens a period, each teacher picks
+-- the Juz for their students, the office gives each a date, time and
+-- examiner, the examiner marks it out of 100, and the office releases the
+-- results to parents. A make-up is another exam pointing at the one it
+-- makes up. Every change to an exam is kept in exam_changes.
+create table if not exists exam_periods (
+  id          uuid primary key default gen_random_uuid(),
+  school_id   uuid not null references schools(id) on delete cascade,
+  name        text not null check (char_length(name) between 1 and 80),
+  starts_on   date not null,
+  ends_on     date not null,
+  pass_mark   int not null default 70 check (pass_mark between 1 and 100),
+  created_by  uuid references profiles(id) on delete set null,
+  created_at  timestamptz not null default now(),
+  constraint exam_periods_dates check (ends_on >= starts_on)
+);
+alter table exam_periods enable row level security;
+create index if not exists idx_exam_periods_school on exam_periods(school_id, starts_on desc);
+
+create table if not exists exams (
+  id                 uuid primary key default gen_random_uuid(),
+  school_id          uuid not null references schools(id) on delete cascade,
+  period_id          uuid not null references exam_periods(id) on delete cascade,
+  student_id         uuid not null references students(id) on delete cascade,
+  juz                int not null check (juz between 1 and 30),
+  exam_date          date,
+  exam_time          time,
+  examiner_id        uuid references profiles(id) on delete set null,
+  score              int check (score between 0 and 100),
+  absent             boolean not null default false,
+  comment            text check (char_length(comment) <= 1000),
+  makeup_of          uuid references exams(id) on delete set null,
+  chosen_by          uuid references profiles(id) on delete set null,
+  marked_by          uuid references profiles(id) on delete set null,
+  marked_at          timestamptz,
+  released_at        timestamptz,
+  cancelled_at       timestamptz,
+  -- What the parents were last emailed about the booking ("date time
+  -- examiner"), the exam day a reminder went out for, and when the result
+  -- went: so each email goes once, and a change of booking goes again.
+  booked_email_for   text,
+  reminder_sent_for  date,
+  result_emailed_at  timestamptz,
+  created_at         timestamptz not null default now(),
+  updated_at         timestamptz not null default now(),
+  constraint exams_marked check (not (absent and score is not null))
+);
+alter table exams enable row level security;
+create index if not exists idx_exams_period on exams(period_id);
+create index if not exists idx_exams_student on exams(student_id);
+create index if not exists idx_exams_day on exams(school_id, exam_date);
+-- One exam per Juz per student in a period, make-ups aside.
+create unique index if not exists exams_one_per_juz
+  on exams(period_id, student_id, juz) where cancelled_at is null and makeup_of is null;
+
+create table if not exists exam_changes (
+  id               uuid primary key default gen_random_uuid(),
+  exam_id          uuid not null references exams(id) on delete cascade,
+  school_id        uuid not null references schools(id) on delete cascade,
+  changed_by       uuid references profiles(id) on delete set null,
+  changed_by_name  text,
+  change           text not null check (char_length(change) <= 500),
+  created_at       timestamptz not null default now()
+);
+alter table exam_changes enable row level security;
+create index if not exists idx_exam_changes_exam on exam_changes(exam_id, created_at);
+
+-- Every edit, cancellation and password reset, by whom and when: for the
+-- office to look back on. Written by the server alone, read by the office.
+create table if not exists audit_log (
+  id          uuid primary key default gen_random_uuid(),
+  school_id   uuid not null references schools(id) on delete cascade,
+  actor_id    uuid references profiles(id) on delete set null,
+  actor_name  text,
+  action      text not null check (char_length(action) <= 60),
+  subject     text check (char_length(subject) <= 200),
+  summary     text not null check (char_length(summary) <= 1000),
+  created_at  timestamptz not null default now()
+);
+alter table audit_log enable row level security;
+create index if not exists idx_audit_log_school on audit_log(school_id, created_at desc);
+
+-- A parent with no email signs in with a family code and a 6-digit PIN,
+-- printed on a card by the office. Read and written by the server alone:
+-- no policies, so no one reads a PIN through the API.
+create table if not exists parent_codes (
+  profile_id  uuid primary key references profiles(id) on delete cascade,
+  school_id   uuid not null references schools(id) on delete cascade,
+  code        text not null unique check (code ~ '^[A-Z0-9]{6,10}$'),
+  pin         text not null check (pin ~ '^[0-9]{6}$'),
+  tries       int not null default 0,
+  rest_until  timestamptz,
+  created_at  timestamptz not null default now()
+);
+alter table parent_codes enable row level security;
+
+-- Read through the API (the server writes everything, after checking who
+-- is asking): the office the whole school; a teacher their own students'
+-- reports and exams, and exams they examine; a parent their own children's
+-- reports. Parents read exams through the server only, which keeps a score
+-- back until the office releases it.
+drop policy if exists "Staff read absence reports" on absence_reports;
+create policy "Staff read absence reports" on absence_reports
+  for select using (
+    school_id = my_school_id()
+    and (my_role() = 'admin' or student_id in (select my_taught_student_ids()))
+  );
+drop policy if exists "Parents read their children's absence reports" on absence_reports;
+create policy "Parents read their children's absence reports" on absence_reports
+  for select using (student_id in (select my_children_student_ids()));
+drop policy if exists "Members read their school's exam periods" on exam_periods;
+create policy "Members read their school's exam periods" on exam_periods
+  for select using (school_id = my_school_id());
+drop policy if exists "Staff read exams" on exams;
+create policy "Staff read exams" on exams
+  for select using (
+    school_id = my_school_id()
+    and (my_role() = 'admin' or examiner_id = auth.uid() or student_id in (select my_taught_student_ids()))
+  );
+drop policy if exists "Staff read exam changes" on exam_changes;
+create policy "Staff read exam changes" on exam_changes
+  for select using (exam_id in (select id from exams));
+drop policy if exists "The office reads the audit log" on audit_log;
+create policy "The office reads the audit log" on audit_log
+  for select using (school_id = my_school_id() and my_role() = 'admin' and am_active());
+grant all on public.absence_reports, public.exam_periods, public.exams, public.exam_changes, public.audit_log, public.parent_codes to service_role;
+grant select on public.absence_reports, public.exam_periods, public.exams, public.exam_changes, public.audit_log to authenticated;

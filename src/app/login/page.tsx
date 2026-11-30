@@ -1,5 +1,6 @@
 "use client";
 
+import { FamilyCodeSignIn } from "@/components/FamilyCodeSignIn";
 import { use, useState, useEffect, useCallback } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -973,6 +974,9 @@ export default function LoginPage({ searchParams }: { searchParams: Promise<{ sc
               >
                 {t("login.forgotPassword")}
               </Link>
+
+              {/* A parent with no email signs in with the card the school printed. */}
+              {role === "parent" && <FamilyCodeSignIn />}
 
               {SHOW_DEMO_LOGINS && (
                 <div className="mt-4 bg-white/5 border border-white/10 rounded-card px-4 py-3">

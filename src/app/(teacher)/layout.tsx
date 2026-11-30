@@ -7,6 +7,7 @@ import { useRequirePasswordChange } from "@/hooks/useRequirePasswordChange";
 import { useStaffRoles } from "@/hooks/useStaffRoles";
 import { useMyChildren } from "@/hooks/useMyChildren";
 import { useJuzAccess } from "@/hooks/useJuzTests";
+import { useSchoolSwitches } from "@/hooks/useSchoolSwitches";
 
 // Grouped under short headings — Today, Students, Plans, Library — so the
 // sidebar reads as four short lists. The four a teacher opens every day come
@@ -26,6 +27,13 @@ const NAV = [
     labelKey: "nav.attendance",
     art: "calendarCheck" as const,
     icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="M9 16l2 2 4-4"/></svg>,
+  },
+  {
+    href: "/teacher/away",
+    section: "Today",
+    labelKey: "nav.away",
+    art: "pin" as const,
+    icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Z"/><circle cx="12" cy="11" r="2.2"/></svg>,
   },
   {
     href: "/teacher/quran-assignments",
@@ -121,6 +129,16 @@ const EXAMINE = {
   icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6h10M4 11h7M4 16h5"/><path d="m14.5 19.5 6-6-2-2-6 6-.5 2.5z"/></svg>,
 };
 
+// Quarterly exams, for a school that runs them: picking each student's Juz,
+// the bookings, and marking the ones they examine.
+const EXAMS = {
+  href: "/teacher/exams",
+  section: "Students",
+  labelKey: "nav.exams",
+  art: "badge" as const,
+  icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 3h6l1 3H8z"/><rect x="5" y="5" width="14" height="16" rx="2"/><path d="m9 13 2 2 4-4"/></svg>,
+};
+
 // For the school's admin, teaching a halaqa here: back to running the school.
 const SCHOOL_OFFICE = {
   href: "/admin",
@@ -146,7 +164,8 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
   const { hasChildren } = useMyChildren();
   const juz = useJuzAccess("teacher");
   const extras = [...(admin ? [SCHOOL_OFFICE] : []), ...(hasChildren ? [PARENT_MODE] : [])];
-  const tests = juz.enabled ? [JUZ_TESTS, ...(juz.examiner ? [EXAMINE] : [])] : [];
+  const switches = useSchoolSwitches("teacher");
+  const tests = [...(juz.enabled ? [JUZ_TESTS, ...(juz.examiner ? [EXAMINE] : [])] : []), ...(switches.exams_enabled ? [EXAMS] : [])];
   const afterHalaqas = NAV.findIndex((n) => n.href === "/teacher/halaqas") + 1;
   const nav = [...NAV.slice(0, afterHalaqas), ...tests, ...NAV.slice(afterHalaqas)];
   const items = [...nav.slice(0, -1), ...extras, nav[nav.length - 1]];

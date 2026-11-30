@@ -1,5 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { passwordResetLink, sendPasswordReset } from "@/lib/passwordReset";
+import { audit } from "@/lib/audit";
+import type { Db } from "@/lib/attendanceServer";
 import { after, NextRequest, NextResponse } from "next/server";
 
 // However often the form is sent, one reset email per account per minute.
@@ -27,7 +29,7 @@ async function sendResetIfAllowed(email: string) {
     // made-up address, and their teacher sets a new one.
     const { data: profile } = await admin
       .from("profiles")
-      .select("id, role, full_name, active")
+      .select("id, role, full_name, active, school_id")
       .eq("email", email)
       .limit(1)
       .maybeSingle();
@@ -51,6 +53,15 @@ async function sendResetIfAllowed(email: string) {
       app_metadata: { password_reset_sent_at: new Date().toISOString() },
     });
     await sendPasswordReset({ name: profile.full_name ?? "", email, link: passwordResetLink(tokenHash) });
+    if (profile.school_id) {
+      await audit(
+        admin as unknown as Db,
+        { id: profile.id, full_name: profile.full_name, school_id: profile.school_id },
+        "password.reset",
+        profile.full_name ?? null,
+        "Asked for a password reset email (Forgot your password?)"
+      );
+    }
   } catch (error) {
     console.error("Password reset failed:", error);
   }

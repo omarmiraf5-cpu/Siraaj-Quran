@@ -1,0 +1,28 @@
+import { createAdminClient } from "@/lib/supabase/admin";
+import { NextRequest, NextResponse } from "next/server";
+import { loadSchoolSettings, schoolToday, type Db } from "@/lib/attendanceServer";
+import { sendExamReminders } from "@/lib/examsServer";
+
+// Each morning's run (vercel.json schedules it): the reminder to parents
+// three days before an exam. Like the weekly reports, it needs the
+// project's CRON_SECRET, which Vercel sends with the call.
+
+export const maxDuration = 300;
+
+export async function GET(req: NextRequest) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) {
+    return NextResponse.json({ error: "CRON_SECRET isn't set for this deployment, so nothing is sent." }, { status: 503 });
+  }
+  if (req.headers.get("authorization") !== `Bearer ${secret}`) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  try {
+    const admin = createAdminClient() as unknown as Db;
+    const reminders = await sendExamReminders(admin, async (schoolId) => schoolToday(await loadSchoolSettings(admin, schoolId)));
+    return NextResponse.json({ reminders });
+  } catch (error) {
+    console.error("Daily run failed", error);
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Daily run failed" }, { status: 500 });
+  }
+}

@@ -11,6 +11,7 @@ import {
   type AttendanceStatus,
 } from "@/data/demo";
 import { PortalHero } from "@/components/PortalHero";
+import { AttendanceEmailsSwitch, AttendanceExport } from "@/components/attendance/AttendanceExport";
 import { StudentRecord } from "@/components/StudentRecord";
 import { SectionCard, StatTile, EmptyNote, LoadingNote, OPEN_ROW, RowChevron, HalaqaTitle } from "@/components/portal-ui";
 import { createClient } from "@/lib/supabase/client";
@@ -397,6 +398,9 @@ export default function StudentAttendancePage() {
           </ul>
         )}
       </SectionCard>
+
+      <AttendanceEmailsSwitch />
+      <AttendanceExport role="admin" />
 
       {/* The stretch */}
       <SectionCard
