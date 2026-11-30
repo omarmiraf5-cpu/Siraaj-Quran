@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { isError, type Db } from "@/lib/attendanceServer";
-import { juzContext, mistakesOf, notOn, oneTest } from "@/lib/juzTestsServer";
+import { juzContext, mayHear, mistakesOf, notOn, oneTest } from "@/lib/juzTestsServer";
 import { juzPages } from "@/lib/juzTests";
 import { SURAHS } from "@/data/mushaf-index";
 
@@ -19,6 +19,9 @@ async function examinerTest(id: string) {
   const test = await oneTest(ctx.admin, id);
   if (!test || test.school_id !== ctx.me.school_id || test.cancelled_at) {
     return { error: NextResponse.json({ error: "No such test" }, { status: 404 }) };
+  }
+  if (!(await mayHear(ctx, test.student_id))) {
+    return { error: NextResponse.json({ error: "Only the student's teacher or an examiner can mark mistakes" }, { status: 403 }) };
   }
   return { ctx, test };
 }

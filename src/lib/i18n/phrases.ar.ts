@@ -2962,4 +2962,7 @@ export const AR_PHRASES: Record<string, string | Plural> = {
   "Quarterly exams are on for this school.": "الاختبارات الفصلية مفعّلة لهذه المدرسة.",
   "Switch them off": "إيقافها",
   "Switch off quarterly exams? Teachers and parents stop seeing the Exams page. Nothing is deleted.": "هل تريد إيقاف الاختبارات الفصلية؟ لن يرى المعلمون وأولياء الأمور صفحة الاختبارات. لا يُحذف شيء.",
+  "Every teacher hears their own students' tests. Examiners hear every student's, and so can the office.": "يختبر كل معلم طلابه هو. ويختبر المختبِرون جميع الطلاب، وكذلك الإدارة.",
+  "Only the student's teacher or an examiner can record a result": "لا يسجّل النتيجة إلا معلم الطالب أو مختبِر",
+  "Only the student's teacher or an examiner can mark mistakes": "لا يحدّد الأخطاء إلا معلم الطالب أو مختبِر",
 };

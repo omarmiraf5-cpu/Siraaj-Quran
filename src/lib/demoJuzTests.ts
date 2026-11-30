@@ -204,7 +204,8 @@ export function demoJuzFetch(role: DemoJuzRole) {
     const live = s.tests.filter((r) => !r.cancelled_at);
     const myName = role === "admin" ? OFFICE_NAME : DEMO_TEACHER_NAME;
     const mine = (id: string) => role === "admin" || DEMO_STUDENTS.some((st) => st.id === id);
-    const examiner = role === "admin" || s.examiners.includes("t1");
+    // Every teacher hears their own students' tests (the sample teacher has them all).
+    const examiner = role === "admin" || role === "teacher";
 
     // ── The booking page ──
     if (path === "/api/juz-tests" && method === "GET") {

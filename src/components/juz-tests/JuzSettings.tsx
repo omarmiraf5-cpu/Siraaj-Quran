@@ -98,7 +98,7 @@ export function JuzSettings({ onChange }: { onChange?: () => void }) {
       </SectionCard>
 
       <SectionCard title={tr("Examiners")} note={tr("{count} examining", { count: s.staff.filter((p) => p.examiner).length })}>
-        <p className="text-[12px] text-ink-muted mb-3">{tr("Examiners see every day's tests and record the results. The office can always examine.")}</p>
+        <p className="text-[12px] text-ink-muted mb-3">{tr("Every teacher hears their own students' tests. Examiners hear every student's, and so can the office.")}</p>
         <ul className="divide-y divide-surface-border">
           {s.staff.map((p) => (
             <li key={p.id} className="flex items-center justify-between gap-3 py-2.5">

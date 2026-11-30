@@ -2962,4 +2962,7 @@ export const FR_PHRASES: Record<string, string | Plural> = {
   "Quarterly exams are on for this school.": "Les examens trimestriels sont activés pour cette école.",
   "Switch them off": "Les désactiver",
   "Switch off quarterly exams? Teachers and parents stop seeing the Exams page. Nothing is deleted.": "Désactiver les examens trimestriels ? Les enseignants et les parents ne verront plus la page Examens. Rien n’est supprimé.",
+  "Every teacher hears their own students' tests. Examiners hear every student's, and so can the office.": "Chaque enseignant fait passer les tests de ses propres élèves. Les examinateurs font passer ceux de tous les élèves, tout comme le secrétariat.",
+  "Only the student's teacher or an examiner can record a result": "Seuls l’enseignant de l’élève ou un examinateur peuvent enregistrer un résultat",
+  "Only the student's teacher or an examiner can mark mistakes": "Seuls l’enseignant de l’élève ou un examinateur peuvent marquer des erreurs",
 };

@@ -24,8 +24,10 @@ import { DEFAULT_DAILY_TESTS, type JuzMistake, type JuzTest, type TestDayOverrid
 export interface JuzContext {
   me: Member;
   admin: Db;
-  /** The office, or a teacher the office made an examiner. */
+  /** Hears tests: the office and every teacher (a teacher their own students'). */
   examiner: boolean;
+  /** Hears every student's test: the office, or a teacher the office made an examiner. */
+  hearsAll: boolean;
   enabled: boolean;
   /** Tests a day. */
   slots: number;
@@ -57,7 +59,8 @@ export async function juzContext(
   return {
     me,
     admin,
-    examiner: me.role === "admin" || (!examinerRow.error && Boolean(examinerRow.data)),
+    examiner: me.role === "admin" || me.role === "teacher",
+    hearsAll: me.role === "admin" || (!examinerRow.error && Boolean(examinerRow.data)),
     enabled,
     slots: Number(school.data?.juz_test_slots ?? DEFAULT_DAILY_TESTS) || DEFAULT_DAILY_TESTS,
     today,
@@ -149,9 +152,15 @@ export async function childIds(admin: Db, parentId: string): Promise<Set<string>
   return new Set(((data ?? []) as Array<{ student_id: string }>).map((r) => r.student_id));
 }
 
+/** Whether the caller may hear this student's test and record its result and mistakes. */
+export async function mayHear(ctx: JuzContext, studentId: string): Promise<boolean> {
+  if (ctx.hearsAll) return true;
+  return ctx.me.role === "teacher" && (await taughtStudentIds(ctx.admin, ctx.me.id, ctx.me.school_id)).has(studentId);
+}
+
 /** Whether the caller may see this student's tests. */
 export async function maySee(ctx: JuzContext, studentId: string): Promise<boolean> {
-  if (ctx.examiner) return true;
+  if (ctx.hearsAll) return true;
   if (ctx.me.role === "teacher" && (await taughtStudentIds(ctx.admin, ctx.me.id, ctx.me.school_id)).has(studentId)) return true;
   // A teacher or admin can be a parent here too.
   return (await childIds(ctx.admin, ctx.me.id)).has(studentId);
