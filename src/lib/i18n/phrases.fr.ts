@@ -2959,4 +2959,7 @@ export const FR_PHRASES: Record<string, string | Plural> = {
   "Full day": "Journée entière",
   "Late arrival": "Arrivée en retard",
   "1 student has no Juz chosen yet": "1 élève n’a pas encore de Juz choisi",
+  "Quarterly exams are on for this school.": "Les examens trimestriels sont activés pour cette école.",
+  "Switch them off": "Les désactiver",
+  "Switch off quarterly exams? Teachers and parents stop seeing the Exams page. Nothing is deleted.": "Désactiver les examens trimestriels ? Les enseignants et les parents ne verront plus la page Examens. Rien n’est supprimé.",
 };

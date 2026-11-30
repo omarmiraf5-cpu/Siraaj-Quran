@@ -2663,9 +2663,22 @@ begin
 end $$;
 
 -- The office's switches: an email to parents when their child is marked
--- absent or late, and quarterly exams. Both off until the office turns them on.
+-- absent or late (off until a school's office turns it on), and quarterly
+-- exams (on at every school; an office can switch them off).
 alter table schools add column if not exists attendance_emails boolean not null default false;
-alter table schools add column if not exists exams_enabled boolean not null default false;
+do $$
+begin
+  if not exists (select 1 from information_schema.columns
+                 where table_schema = 'public' and table_name = 'schools' and column_name = 'exams_enabled') then
+    alter table schools add column exams_enabled boolean not null default true;
+  elsif (select column_default from information_schema.columns
+         where table_schema = 'public' and table_name = 'schools' and column_name = 'exams_enabled') = 'false' then
+    -- Made off for everyone by the first version of this update: on for
+    -- every school, once. A school switched off after this stays off.
+    update schools set exams_enabled = true;
+    alter table schools alter column exams_enabled set default true;
+  end if;
+end $$;
 
 alter table notifications drop constraint if exists notifications_kind_check;
 alter table notifications add constraint notifications_kind_check

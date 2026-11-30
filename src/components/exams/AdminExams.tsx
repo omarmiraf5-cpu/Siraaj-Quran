@@ -37,10 +37,11 @@ export function AdminExams() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
-  const switchOn = async () => {
+  const setExams = async (on: boolean) => {
+    if (!on && !window.confirm(tr("Switch off quarterly exams? Teachers and parents stop seeing the Exams page. Nothing is deleted."))) return;
     setBusy(true);
     try {
-      await callOps(x.api, "/api/school-settings", "PATCH", { exams_enabled: true });
+      await callOps(x.api, "/api/school-settings", "PATCH", { exams_enabled: on });
       await x.load();
     } catch (e) {
       x.setError(tr((e as Error).message));
@@ -104,7 +105,7 @@ export function AdminExams() {
           <p className="text-[14px] text-ink-body mb-3">
             {tr("Four times a year: teachers choose each student's Juz, the office books a date, time and examiner, the examiner marks it out of 100, and the office releases the results. Parents are emailed when an exam is booked, three days before, and when the result is released.")}
           </p>
-          <button type="button" disabled={busy || data.needs_update} onClick={switchOn} className="btn btn-primary">
+          <button type="button" disabled={busy || data.needs_update} onClick={() => setExams(true)} className="btn btn-primary">
             {tr("Switch on exams")}
           </button>
         </SectionCard>
@@ -179,6 +180,15 @@ export function AdminExams() {
             </>
           )}
         </>
+      )}
+
+      {data.enabled && (
+        <p className="text-[12px] text-ink-muted">
+          {tr("Quarterly exams are on for this school.")}{" "}
+          <button type="button" disabled={busy} onClick={() => setExams(false)} className="underline underline-offset-2">
+            {tr("Switch them off")}
+          </button>
+        </p>
       )}
 
       {periodForm && (

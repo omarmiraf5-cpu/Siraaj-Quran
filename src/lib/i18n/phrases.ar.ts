@@ -2959,4 +2959,7 @@ export const AR_PHRASES: Record<string, string | Plural> = {
   "Full day": "يوم كامل",
   "Late arrival": "وصول متأخر",
   "1 student has no Juz chosen yet": "طالب واحد ليس له جزء مختار بعد",
+  "Quarterly exams are on for this school.": "الاختبارات الفصلية مفعّلة لهذه المدرسة.",
+  "Switch them off": "إيقافها",
+  "Switch off quarterly exams? Teachers and parents stop seeing the Exams page. Nothing is deleted.": "هل تريد إيقاف الاختبارات الفصلية؟ لن يرى المعلمون وأولياء الأمور صفحة الاختبارات. لا يُحذف شيء.",
 };
