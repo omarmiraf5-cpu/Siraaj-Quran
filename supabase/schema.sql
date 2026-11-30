@@ -2529,9 +2529,19 @@ alter table class_enrollments add column if not exists teacher_id uuid reference
 -- hears it with the Mushaf open, marks each mistake on the word itself
 -- (tajweed or memorization), and passes or fails it; the child's teacher
 -- and parent see the result, the comment and where each mistake was.
--- Off until the office switches it on.
-alter table schools add column if not exists juz_tests_enabled boolean not null default false;
+-- On at every school; an office can switch it off.
+alter table schools add column if not exists juz_tests_enabled boolean not null default true;
 alter table schools add column if not exists juz_test_slots int not null default 10;
+do $$
+begin
+  -- Made off for everyone by the first version: on for every school, once.
+  -- A school switched off after this stays off.
+  if (select column_default from information_schema.columns
+      where table_schema = 'public' and table_name = 'schools' and column_name = 'juz_tests_enabled') = 'false' then
+    update schools set juz_tests_enabled = true;
+    alter table schools alter column juz_tests_enabled set default true;
+  end if;
+end $$;
 do $$
 begin
   if not exists (select 1 from pg_constraint where conname = 'schools_juz_test_slots_range') then
