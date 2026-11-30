@@ -250,7 +250,8 @@ export default function StudentDashboard() {
         )}
       </div>
 
-      {/* My subjects — one coloured square each, with a ring where there is a figure to show. */}
+      {/* My subjects — one coloured square each (a shorter tile on a tablet or
+          computer), with a ring where there is a figure to show. */}
       <div className="animate-rise" style={{ animationDelay: "140ms" }}>
         <h2 className="text-[11px] font-bold text-ink-muted uppercase tracking-[0.12em] mb-3 px-1">📚 {tr("My subjects")}</h2>
         <div className="grid grid-cols-3 gap-3">
@@ -260,7 +261,7 @@ export default function StudentDashboard() {
               <Link
                 key={sub.href}
                 href={sub.href}
-                className="group relative aspect-square overflow-hidden rounded-3xl text-white flex flex-col items-center justify-center gap-1.5 shadow-md hover:-translate-y-1 hover:shadow-lg active:scale-95 transition-all animate-rise"
+                className="group relative aspect-square sm:aspect-[3/2] overflow-hidden rounded-3xl text-white flex flex-col items-center justify-center gap-1.5 shadow-md hover:-translate-y-1 hover:shadow-lg active:scale-95 transition-all animate-rise"
                 style={{ animationDelay: `${180 + i * 50}ms` }}
               >
                 <div className={`absolute inset-0 ${sub.gradient}`} />
