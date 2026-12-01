@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   DEMO_ATTENDANCE,
   DEMO_CHILDREN,
@@ -22,6 +22,7 @@ import { sessionUser } from "@/lib/supabase/sessionUser";
 import { myHalaqaStudents, narrowToMine } from "@/lib/teacherScope";
 import { myChildIds } from "@/hooks/useMyChildren";
 import { readCache, writeCache } from "@/lib/pageCache";
+import { useStudentFocus } from "@/hooks/studentFocus";
 
 export type PortalMode = "loading" | "demo" | "real";
 
@@ -40,8 +41,11 @@ export function usePortalRoster(demoFallback: DemoStudent[] = DEMO_CHILDREN, { m
   const seen = readCache<{ mode: PortalMode; students: DemoStudent[] }>(key);
   const [mode, setMode] = useState<PortalMode>(seen?.mode ?? "loading");
   const [students, setStudents] = useState<DemoStudent[]>(seen?.students ?? []);
+  // In a student file the office has opened: just that student.
+  const focus = useStudentFocus();
 
   useEffect(() => {
+    if (focus) return;
     const supabase = createClient();
 
     const load = async () => {
@@ -77,6 +81,8 @@ export function usePortalRoster(demoFallback: DemoStudent[] = DEMO_CHILDREN, { m
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const focused = useMemo(() => (focus ? [focus.student] : null), [focus]);
+  if (focus && focused) return { mode: focus.mode, students: focused };
   return { mode, students };
 }
 

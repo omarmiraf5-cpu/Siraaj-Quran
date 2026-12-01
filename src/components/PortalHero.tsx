@@ -5,6 +5,7 @@
 // geometric pattern.
 
 import { isValidElement } from "react";
+import { useStudentFocus } from "@/hooks/studentFocus";
 
 /** A banner fact's colour. Warm ones carry meaning; the rest tell facts apart. */
 export type HeroTone = "plain" | "sky" | "teal" | "violet" | "green" | "amber" | "red" | "gold";
@@ -42,6 +43,10 @@ export function PortalHero({
   actions?: React.ReactNode;
   children?: React.ReactNode;
 }) {
+  // Inside a student file the office opened, the file's own header stands
+  // in for the page's: a second hero for the same child would repeat it.
+  const focus = useStudentFocus();
+  if (focus) return null;
   const chips = (meta ?? []).filter((m) => {
     if (m == null || m === "") return false;
     if (isToned(m)) return m.text != null && m.text !== "";

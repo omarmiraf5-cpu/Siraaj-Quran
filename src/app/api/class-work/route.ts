@@ -28,6 +28,12 @@ export async function GET(req: NextRequest) {
       const { data: links } = await supabase.from("parent_students").select("student_id").eq("parent_id", me.id);
       childIds = (links ?? []).map((l: any) => l.student_id as string);
     }
+    // One student's work, as their parent sees it: the office's student file.
+    // Row-level security still decides what of it the caller may read.
+    const oneStudent = req.nextUrl.searchParams.get("student");
+    if ((me.role === "teacher" || me.role === "admin") && oneStudent && /^[0-9a-f-]{36}$/i.test(oneStudent)) {
+      childIds = [oneStudent];
+    }
     if ((me.role === "teacher" || me.role === "admin") && !childIds) {
       const { data: rows, error } = await supabase
         .from("subject_assignments")

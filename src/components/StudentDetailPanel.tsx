@@ -40,6 +40,7 @@ export function StudentDetailPanel({
   real,
   registerHref,
   readOnly = false,
+  fileHref,
 }: {
   studentId: string;
   onClose: () => void;
@@ -52,6 +53,8 @@ export function StudentDetailPanel({
   registerHref?: string;
   /** Without the teacher's shortcuts (take attendance, assign): the office just reads the record. */
   readOnly?: boolean;
+  /** The office's full file for the student: plan, progress, every graded session. */
+  fileHref?: string;
 }) {
   const { t, language, tr } = useLanguage();
   const student = real ? real.student : DEMO_STUDENTS.find((s) => s.id === studentId);
@@ -92,6 +95,15 @@ export function StudentDetailPanel({
             </div>
           ))}
         </div>
+
+        {fileHref && (
+          <Link
+            href={fileHref}
+            className="flex items-center justify-center gap-1.5 rounded-full bg-brand-navy text-white text-[13px] font-semibold px-4 py-2.5 hover:opacity-90 transition-opacity"
+          >
+            {tr("Open the full student file")} <span aria-hidden>→</span>
+          </Link>
+        )}
 
         {!readOnly && <div className="flex flex-wrap gap-2">
           <Link

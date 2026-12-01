@@ -18,6 +18,7 @@ import {
 } from "@/components/yearly-plan-ui";
 import { buildCalendar, DEFAULT_CALENDAR, type SchoolCalendar } from "@/lib/schoolCalendar";
 import { usePortalRoster } from "@/hooks/usePortalRoster";
+import { useStudentFocus } from "@/hooks/studentFocus";
 import { DEMO_PLAN_TODAY, demoPlanFetch } from "@/lib/demoPlans";
 import {
   formatApprox,
@@ -67,6 +68,8 @@ interface PlanPayload {
 export default function ParentYearlyPlanPage() {
   const { tr } = useLanguage();
   const { mode, students: children } = usePortalRoster(undefined, { myChildren: true });
+  // The office reading a student's file: the plan without a parent's "seen it".
+  const focus = useStudentFocus();
   // The sample portal answers these requests in the browser from the
   // sample school's plans — see demoPlans.ts.
   const api = useCallback(
@@ -282,7 +285,7 @@ export default function ParentYearlyPlanPage() {
                   detail={translateAlert(a).detail}
                   acknowledged={Boolean(a.acknowledged_at)}
                   busy={acknowledging === a.id}
-                  onAcknowledge={() => acknowledge(a.id)}
+                  onAcknowledge={focus ? undefined : () => acknowledge(a.id)}
                 />
               ))}
             </div>

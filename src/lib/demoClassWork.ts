@@ -242,7 +242,9 @@ export function demoClassWorkFetch(role: ClassWorkRole) {
           });
         return reply({ role, assignments, roster: roster() });
       }
-      const mine = role === "student" ? [STUDENT] : DEMO_CHILDREN.map((c) => c.id);
+      // One student's, for the office's student file.
+      const one = url.searchParams.get("student");
+      const mine = one ? [one] : role === "student" ? [STUDENT] : DEMO_CHILDREN.map((c) => c.id);
       const items: ClassWorkItem[] = store.submissions
         .filter((s) => mine.includes(s.student_id))
         .flatMap((s) => {
@@ -251,7 +253,13 @@ export function demoClassWorkFetch(role: ClassWorkRole) {
         });
       return reply(
         role === "parent"
-          ? { role, children: DEMO_CHILDREN.map((c) => ({ id: c.id, name: c.name })), items }
+          ? {
+              role,
+              children: one
+                ? roster().students.filter((s) => s.id === one).map((s) => ({ id: s.id, name: s.name }))
+                : DEMO_CHILDREN.map((c) => ({ id: c.id, name: c.name })),
+              items,
+            }
           : { role, items }
       );
     }

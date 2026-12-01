@@ -871,13 +871,21 @@ export default function AdminStudentsPage() {
 
         {isOpen && (
           <div className="mb-3 rounded-2xl border border-surface-border bg-surface-bg-warm p-4 space-y-3">
-            <button
-              type="button"
-              onClick={() => setRecord({ id: s.id, name: s.name, place: s.halaqa })}
-              className="inline-flex items-center gap-2 rounded-full border border-brand-navy/30 text-brand-navy dark:text-brand-gold dark:border-brand-gold/40 text-[12.5px] font-semibold px-3.5 py-1.5 hover:bg-brand-navy/5 transition-colors"
-            >
-              {tr("View record")}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <Link
+                href={`/admin/students/${s.id}`}
+                className="inline-flex items-center gap-1.5 rounded-full bg-brand-navy text-white text-[12.5px] font-semibold px-3.5 py-1.5 hover:opacity-90 transition-opacity"
+              >
+                {tr("Student file")} <span aria-hidden>→</span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => setRecord({ id: s.id, name: s.name, place: s.halaqa })}
+                className="inline-flex items-center gap-2 rounded-full border border-brand-navy/30 text-brand-navy dark:text-brand-gold dark:border-brand-gold/40 text-[12.5px] font-semibold px-3.5 py-1.5 hover:bg-brand-navy/5 transition-colors"
+              >
+                {tr("View record")}
+              </button>
+            </div>
             <div>
               <label className="block text-xs font-semibold text-ink mb-1.5">{tr("Full name")}</label>
               <input value={draftName} onChange={(e) => setDraftName(e.target.value)} className={smallField} />

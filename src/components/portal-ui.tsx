@@ -534,6 +534,7 @@ function LogEntryRow({ entry, showDate }: { entry: RecitationLogEntry; showDate?
             {entry.notes}
           </p>
         )}
+        {entry.teacher_name && <p className="text-[11px] text-ink-muted mt-0.5">{tr("Graded by {name}", { name: entry.teacher_name })}</p>}
       </div>
       <RatingPill rating={entry.rating} />
     </div>

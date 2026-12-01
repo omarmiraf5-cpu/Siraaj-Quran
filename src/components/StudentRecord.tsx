@@ -79,6 +79,7 @@ export function StudentRecord({
       studentId={studentId}
       onClose={onClose}
       readOnly
+      fileHref={`/admin/students/${studentId}`}
       real={{ student: { id: studentId, name, halaqa }, attendance: data.attendance, assignments: data.assignments }}
     />
   );

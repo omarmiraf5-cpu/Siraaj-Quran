@@ -36,6 +36,7 @@ import {
 import { readDemoStore } from "@/lib/demoStore";
 import { createClient } from "@/lib/supabase/client";
 import { useLanguage } from "@/components/LanguageProvider";
+import { useStudentFocus } from "@/hooks/studentFocus";
 import { countLabel } from "@/lib/i18n/phrases";
 import { ASSIGNMENT_STATUS_KEY } from "@/lib/i18n/translations";
 
@@ -67,6 +68,8 @@ export default function ParentQuranProgressPage() {
     setDemoLog(readDemoStore(LOG_KEY, []));
   }, [mode]);
 
+  // The office, reading the student's file, sees who graded each session.
+  const focus = useStudentFocus();
   useEffect(() => {
     if (mode !== "real" || !child) return;
     const supabase = createClient();
@@ -75,7 +78,13 @@ export default function ParentQuranProgressPage() {
       .select("*")
       .eq("student_id", child.id)
       .order("session_date")
-      .then(({ data }) => {
+      .then(async ({ data }) => {
+        const teacherIds = [...new Set((data ?? []).map((r) => r.teacher_id as string).filter(Boolean))];
+        const names = new Map<string, string>();
+        if (focus && teacherIds.length) {
+          const { data: people } = await supabase.from("profiles").select("id, full_name").in("id", teacherIds);
+          for (const p of people ?? []) names.set(p.id as string, p.full_name as string);
+        }
         setRealLog(
           (data ?? []).map((r) => ({
             id: r.id,
@@ -88,10 +97,11 @@ export default function ParentQuranProgressPage() {
             rating: r.rating,
             notes: r.notes,
             date: r.session_date,
+            teacher_name: names.get(r.teacher_id as string) ?? null,
           }))
         );
       });
-  }, [mode, child]);
+  }, [mode, child, focus]);
 
   const assignments = mode === "demo" ? baseAssignments.map((a) => withOverride(a, overrides)) : baseAssignments;
   const log = mode === "demo" ? demoLog : realLog;
@@ -318,12 +328,15 @@ export default function ParentQuranProgressPage() {
         <RecitationHistory entries={recitationLogFor(child.id, log)} />
       </SectionCard>
 
-      <section className="card-quiet px-6 py-7 text-center">
-        <p className="eyebrow">{t("common.wordOfEncouragement")}</p>
-        <p className="font-serif text-[15px] text-ink-body italic mt-3 max-w-md mx-auto leading-relaxed">
-          {t("common.recitingWithPrefix")} {firstName} {t("common.recitingWithSuffix")}
-        </p>
-      </section>
+      {/* For a family, not the office reading the file. */}
+      {!focus && (
+        <section className="card-quiet px-6 py-7 text-center">
+          <p className="eyebrow">{t("common.wordOfEncouragement")}</p>
+          <p className="font-serif text-[15px] text-ink-body italic mt-3 max-w-md mx-auto leading-relaxed">
+            {t("common.recitingWithPrefix")} {firstName} {t("common.recitingWithSuffix")}
+          </p>
+        </section>
+      )}
     </div>
   );
 }

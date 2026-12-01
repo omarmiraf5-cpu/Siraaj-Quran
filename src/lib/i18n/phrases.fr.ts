@@ -2967,4 +2967,12 @@ export const FR_PHRASES: Record<string, string | Plural> = {
   "Only the student's teacher or an examiner can mark mistakes": "Seuls l’enseignant de l’élève ou un examinateur peuvent marquer des erreurs",
   "Tap a box to hear it read.": "Touchez une case pour l’entendre lue.",
   "This device has no Arabic voice to read it. Your teacher can record the lesson instead.": "Cet appareil n’a pas de voix arabe pour le lire. Votre enseignant peut enregistrer la leçon à la place.",
+  "Every session the teacher graded": "Chaque séance notée par l’enseignant",
+  "Graded by {name}": "Notée par {name}",
+  "Latest Qur'an work": "Derniers travaux de Coran",
+  "No attendance recorded yet.": "Aucune présence enregistrée pour l’instant.",
+  "Open the full student file": "Ouvrir le dossier complet de l’élève",
+  "Qur'an progress": "Progrès en Coran",
+  "Student file": "Dossier de l’élève",
+  "This student isn't at your school, or was removed.": "Cet élève n’est pas dans votre école, ou a été retiré.",
 };

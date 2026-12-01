@@ -2967,4 +2967,12 @@ export const AR_PHRASES: Record<string, string | Plural> = {
   "Only the student's teacher or an examiner can mark mistakes": "لا يحدّد الأخطاء إلا معلم الطالب أو مختبِر",
   "Tap a box to hear it read.": "اضغط على أي مربع لتسمع قراءته.",
   "This device has no Arabic voice to read it. Your teacher can record the lesson instead.": "لا يوجد في هذا الجهاز صوت عربي لقراءته. يمكن لمعلمك تسجيل الدرس بدلًا من ذلك.",
+  "Every session the teacher graded": "كل جلسة قيّمها المعلم",
+  "Graded by {name}": "قيّمها {name}",
+  "Latest Qur'an work": "أحدث أعمال القرآن",
+  "No attendance recorded yet.": "لم يُسجّل حضور بعد.",
+  "Open the full student file": "افتح ملف الطالب كاملًا",
+  "Qur'an progress": "التقدّم في القرآن",
+  "Student file": "ملف الطالب",
+  "This student isn't at your school, or was removed.": "هذا الطالب ليس في مدرستك، أو أُزيل.",
 };

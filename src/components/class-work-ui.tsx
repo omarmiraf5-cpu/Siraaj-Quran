@@ -38,6 +38,7 @@ import {
   type SubmissionStatus,
 } from "@/lib/classWork";
 import { countLabel, phrase } from "@/lib/i18n/phrases";
+import { useStudentFocus } from "@/hooks/studentFocus";
 
 /* ── Which portal is this ──────────────────────────────────────────── */
 
@@ -1537,6 +1538,9 @@ function WorkSheet({
 export function ParentClassWork() {
   const { t, language, tr } = useLanguage();
   const { mode, api } = useClassWorkApi("parent");
+  // In the office's student file: that one student's work.
+  const focus = useStudentFocus();
+  const focusId = focus?.student.id ?? null;
   const [data, setData] = useState<{ children: Array<{ id: string; name: string }>; items: ClassWorkItem[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [child, setChild] = useState<string>("");
@@ -1544,13 +1548,16 @@ export function ParentClassWork() {
 
   useEffect(() => {
     if (mode === "loading") return;
-    call<{ children: Array<{ id: string; name: string }>; items: ClassWorkItem[] }>(api, "/api/class-work?as=parent")
+    call<{ children: Array<{ id: string; name: string }>; items: ClassWorkItem[] }>(
+      api,
+      focusId ? `/api/class-work?student=${encodeURIComponent(focusId)}` : "/api/class-work?as=parent"
+    )
       .then((d) => {
         setData(d);
-        setChild((c) => c || d.children[0]?.id || "");
+        setChild((c) => focusId ?? (c || d.children[0]?.id || ""));
       })
       .catch((e) => setError(tr(e.message)));
-  }, [mode, api]);
+  }, [mode, api, focusId]);
 
   const today = todayFor(mode);
   const mine = (data?.items ?? [])

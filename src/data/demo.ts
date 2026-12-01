@@ -672,6 +672,8 @@ export interface RecitationLogEntry {
   notes: string | null;
   /** ISO date — the day this session was heard and graded. */
   date: string;
+  /** Who heard and graded it, where the reader is shown that (the office). */
+  teacher_name?: string | null;
 }
 
 // All three portions are heard the same day — the new lesson, then the
