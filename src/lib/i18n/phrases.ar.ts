@@ -3061,4 +3061,13 @@ export const AR_PHRASES: Record<string, string | Plural> = {
   "Tap a word to mark it with the pen above. Tap a marked word to change it, add a note or remove it.": "اضغط على كلمة لتسجيلها بالقلم المختار في الأعلى. واضغط على كلمة مسجّلة لتغييرها أو إضافة ملاحظة أو حذفها.",
   "{kind} marked on {where}": "سُجّل {kind} في {where}",
   "Pick a pen, then tap the word. Tap a marked word to change it.": "اختر القلم ثم اضغط على الكلمة. واضغط على كلمة مسجّلة لتغييرها.",
+  "Marking a tanbih needs the Juz test questions update run in Supabase first.": "تسجيل التنبيه يحتاج إلى تشغيل تحديث أسئلة اختبار الجزء في Supabase أولًا.",
+  "Each test's questions are drawn across the Juz when the examiner opens it: the examiner reads the opening and the student carries on. Out of 100: memorization 70 (tanbih −½, fath −1), tajweed 25 (−½ each), performance and voice 5.": "تُختار أسئلة كل اختبار من أنحاء الجزء عندما يفتحه الممتحن: يقرأ الممتحن مطلع المقطع ويكمل الطالب. من 100: الحفظ 70 (التنبيه −½، والفتح −1)، والتجويد 25 (−½ لكل خطأ)، والأداء والصوت 5.",
+  "Tanbih": "تنبيه",
+  "Fath": "فتح",
+  "{count} × tanbih −{each}": "{count} × تنبيه −{each}",
+  "{count} × fath −{each}": "{count} × فتح −{each}",
+  "A slip they corrected themselves after your tanbih": "خطأ صحّحه الطالب بنفسه بعد التنبيه",
+  "{count} tanbih": "{count} تنبيه",
+  "{count} fath": "{count} فتح",
 };

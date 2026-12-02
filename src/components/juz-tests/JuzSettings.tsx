@@ -109,7 +109,7 @@ export function JuzSettings({ onChange }: { onChange?: () => void }) {
           ) : (
             <div className="space-y-4">
               <p className="text-[12px] text-ink-muted">
-                {tr("Each test's questions are drawn across the Juz when the examiner opens it: the examiner reads the opening and the student carries on. Out of 100: memorization 70 (a bell −½, a word given −1), tajweed 25 (−½ each), performance and voice 5.")}
+                {tr("Each test's questions are drawn across the Juz when the examiner opens it: the examiner reads the opening and the student carries on. Out of 100: memorization 70 (tanbih −½, fath −1), tajweed 25 (−½ each), performance and voice 5.")}
               </p>
               <div className="flex flex-wrap items-end gap-3">
                 <label className="block">

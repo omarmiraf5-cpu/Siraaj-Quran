@@ -65,7 +65,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       );
     // A bell mark, before the update that adds it.
     if (error?.code === "23514") {
-      return NextResponse.json({ error: "Marking a bell needs the Juz test questions update run in Supabase first." }, { status: 409 });
+      return NextResponse.json({ error: "Marking a tanbih needs the Juz test questions update run in Supabase first." }, { status: 409 });
     }
     if (error) throw error;
     const mistakes = await mistakesOf(ctx.admin, [id]);

@@ -210,12 +210,12 @@ export interface JuzResultEmail {
   score?: number | null;
 }
 
-/** "2 slips put right at the bell, 1 word given and 1 tajweed mistake": what the examiner marked, or null for none. */
+/** "2 tanbih (slips they corrected themselves), 1 fath (a word the examiner gave) and 1 tajweed mistake": what the examiner marked, or null for none. */
 export function mistakeWords(tajweed: number, memorization: number, tanbih = 0): string | null {
   const s = (n: number) => (n === 1 ? "" : "s");
   const parts = [
-    ...(tanbih ? [`${tanbih} slip${s(tanbih)} put right at the bell`] : []),
-    ...(memorization ? [`${memorization} word${s(memorization)} the examiner had to give`] : []),
+    ...(tanbih ? [`${tanbih} tanbih (${tanbih === 1 ? "a slip they corrected themselves" : "slips they corrected themselves"})`] : []),
+    ...(memorization ? [`${memorization} fath (${memorization === 1 ? "a word the examiner gave them" : "words the examiner gave them"})`] : []),
     ...(tajweed ? [`${tajweed} tajweed mistake${s(tajweed)}`] : []),
   ];
   if (parts.length === 0) return null;

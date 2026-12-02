@@ -57,10 +57,10 @@ export const MISTAKE_DOT: Record<MistakeKind, string> = {
   memorization: "bg-red-600",
 };
 
-/** What a kind of mark is called: a bell, a word given, a tajweed mistake. */
+/** What a kind of mark is called: tanbih, fath or tajweed. */
 export function useMistakeLabel() {
   const { tr } = useLanguage();
-  return (kind: MistakeKind) => (kind === "tajweed" ? tr("Tajweed") : kind === "tanbih" ? tr("Bell (tanbih)") : tr("Memorization"));
+  return (kind: MistakeKind) => (kind === "tajweed" ? tr("Tajweed") : kind === "tanbih" ? tr("Tanbih") : tr("Fath"));
 }
 
 /** Each mistake: where it was, what kind, and the examiner's note. */
@@ -118,16 +118,16 @@ export function MistakeList({
   );
 }
 
-/** "1 bell · 1 memorization · 2 tajweed", or nothing. */
+/** "1 tanbih · 1 fath · 2 tajweed", or nothing. */
 export function useMistakeCount() {
   const { tr } = useLanguage();
   return (mistakes: JuzMistake[]) => {
     const tajweed = mistakes.filter((m) => m.kind === "tajweed").length;
-    const bells = mistakes.filter((m) => m.kind === "tanbih").length;
-    const memo = mistakes.length - tajweed - bells;
+    const tanbih = mistakes.filter((m) => m.kind === "tanbih").length;
+    const fath = mistakes.length - tajweed - tanbih;
     return [
-      bells ? (bells === 1 ? tr("1 bell") : tr("{count} bells", { count: bells })) : "",
-      memo ? tr("{count} memorization", { count: memo }) : "",
+      tanbih ? tr("{count} tanbih", { count: tanbih }) : "",
+      fath ? tr("{count} fath", { count: fath }) : "",
       tajweed ? tr("{count} tajweed", { count: tajweed }) : "",
     ]
       .filter(Boolean)

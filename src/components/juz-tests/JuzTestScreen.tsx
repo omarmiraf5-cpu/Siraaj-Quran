@@ -33,8 +33,8 @@ const key = (surah: number, ayah: number) => surah * 1000 + ayah;
  * Hearing one test, the way the Dubai International Holy Quran Award asks.
  *
  * A toolbar stays at the top: the questions as numbered buttons, and three
- * pens: a slip put right at the bell (tanbih, −½), a word the examiner had
- * to give (−1), a tajweed mistake (−½). With a pen picked, one tap on a word
+ * pens: tanbih, a slip the student corrects themselves once alerted (−½);
+ * fath, a word the examiner has to give them (−1); and tajweed (−½). With a pen picked, one tap on a word
  * marks it, with an Undo; tapping a marked word opens it to change, note or
  * remove. The Mushaf sits right under the toolbar, the passage asked in
  * full and the rest dimmed; a swipe turns the page. The score adds up as
@@ -316,7 +316,7 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
                   onClick={() => setPen(k)}
                   className={`h-10 sm:h-11 px-3 rounded-xl border-2 text-[13px] font-semibold whitespace-nowrap flex-shrink-0 transition ${pen === k ? PEN_ON[k] : PEN_OFF[k]}`}
                 >
-                  {k === "tanbih" ? tr("Bell") : k === "memorization" ? tr("Word given") : tr("Tajweed")}{" "}
+                  {k === "tanbih" ? tr("Tanbih") : k === "memorization" ? tr("Fath") : tr("Tajweed")}{" "}
                   <span className="tabular-nums opacity-90">−{half(DEDUCT[k])}</span>
                 </button>
               ))}
@@ -465,8 +465,8 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
                   of={MARKS.memorization}
                   value={score.memorization}
                   detail={[
-                    score.counts.tanbih ? tr("{count} × bell −{each}", { count: score.counts.tanbih, each: half(DEDUCT.tanbih) }) : "",
-                    score.counts.memorization ? tr("{count} × word given −{each}", { count: score.counts.memorization, each: half(DEDUCT.memorization) }) : "",
+                    score.counts.tanbih ? tr("{count} × tanbih −{each}", { count: score.counts.tanbih, each: half(DEDUCT.tanbih) }) : "",
+                    score.counts.memorization ? tr("{count} × fath −{each}", { count: score.counts.memorization, each: half(DEDUCT.memorization) }) : "",
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -571,7 +571,7 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
                   aria-pressed={kind === k}
                   className={`rounded-xl border-2 px-2 py-2.5 text-center transition ${kind === k ? PEN_ON[k] : PEN_OFF[k]}`}
                 >
-                  <span className="block text-[13px] font-semibold">{k === "tanbih" ? tr("Bell") : k === "memorization" ? tr("Word given") : tr("Tajweed")}</span>
+                  <span className="block text-[13px] font-semibold">{k === "tanbih" ? tr("Tanbih") : k === "memorization" ? tr("Fath") : tr("Tajweed")}</span>
                   <span className="block text-[12px] tabular-nums opacity-90">−{half(DEDUCT[k])}</span>
                 </button>
               ))}
@@ -579,7 +579,7 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
             <p className="text-[12px] text-ink-muted">
               {kindLabel(kind)}:{" "}
               {kind === "tanbih"
-                ? tr("A slip they put right when you rang the bell")
+                ? tr("A slip they corrected themselves after your tanbih")
                 : kind === "memorization"
                   ? tr("You had to give them the word")
                   : tr("A tajweed rule not kept")}

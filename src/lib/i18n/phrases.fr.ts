@@ -3061,4 +3061,13 @@ export const FR_PHRASES: Record<string, string | Plural> = {
   "Tap a word to mark it with the pen above. Tap a marked word to change it, add a note or remove it.": "Touchez un mot pour le noter avec le stylo choisi en haut. Touchez un mot noté pour le changer, ajouter une remarque ou le retirer.",
   "{kind} marked on {where}": "{kind} noté sur {where}",
   "Pick a pen, then tap the word. Tap a marked word to change it.": "Choisissez un stylo, puis touchez le mot. Touchez un mot noté pour le changer.",
+  "Marking a tanbih needs the Juz test questions update run in Supabase first.": "Pour noter un tanbih, lancez d’abord la mise à jour des questions des tests de Juz dans Supabase.",
+  "Each test's questions are drawn across the Juz when the examiner opens it: the examiner reads the opening and the student carries on. Out of 100: memorization 70 (tanbih −½, fath −1), tajweed 25 (−½ each), performance and voice 5.": "Les questions de chaque test sont tirées dans tout le Juz quand l’examinateur l’ouvre : il lit le début et l’élève poursuit. Sur 100 : mémorisation 70 (tanbih −½, fath −1), tajwid 25 (−½ par erreur), prestation et voix 5.",
+  "Tanbih": "Tanbih",
+  "Fath": "Fath",
+  "{count} × tanbih −{each}": "{count} × tanbih −{each}",
+  "{count} × fath −{each}": "{count} × fath −{each}",
+  "A slip they corrected themselves after your tanbih": "Une faute corrigée par l’élève lui-même après votre tanbih",
+  "{count} tanbih": "{count} tanbih",
+  "{count} fath": "{count} fath",
 };
