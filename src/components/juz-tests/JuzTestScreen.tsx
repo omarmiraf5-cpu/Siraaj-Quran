@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
 import { LoadingNote, Modal, SectionCard } from "@/components/portal-ui";
 import { QcfMushafPage, usePageLayout, useCarriedWords, wordKey, type WordPlace } from "@/components/QcfMushafPage";
@@ -14,24 +14,32 @@ import { ErrorNote, MISTAKE_DOT, MistakeList, StatusPill, useDayName, useMistake
 const field =
   "w-full bg-surface-card border border-surface-border rounded-xl px-3 py-2.5 text-sm text-ink focus:outline-none focus:border-brand-navy focus:ring-2 focus:ring-brand-gold/35 transition";
 
-const KIND_STYLE: Record<MistakeKind, string> = {
-  tanbih: "border-violet-500 bg-violet-50 dark:bg-violet-950/30 text-violet-800 dark:text-violet-200",
-  memorization: "border-red-600 bg-red-50 dark:bg-red-950/30 text-red-800 dark:text-red-200",
-  tajweed: "border-amber-500 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200",
+/** Each kind of mark, as a pen in the toolbar and a choice when changing a mark. */
+const PEN_ON: Record<MistakeKind, string> = {
+  tanbih: "bg-violet-600 border-violet-600 text-white",
+  memorization: "bg-red-600 border-red-600 text-white",
+  tajweed: "bg-amber-500 border-amber-500 text-white",
+};
+const PEN_OFF: Record<MistakeKind, string> = {
+  tanbih: "border-violet-300 text-violet-800 dark:border-violet-700 dark:text-violet-200",
+  memorization: "border-red-300 text-red-800 dark:border-red-800 dark:text-red-200",
+  tajweed: "border-amber-300 text-amber-800 dark:border-amber-700 dark:text-amber-200",
 };
 
 const half = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 const key = (surah: number, ayah: number) => surah * 1000 + ayah;
 
 /**
- * Hearing one test, the way the Dubai International Holy Quran Award asks:
- * the questions drawn across the Juz, one at a time. The examiner reads
- * the opening of each passage and the student carries on; the rest of the
- * page is dimmed. Tapping a word marks a slip put right at the bell
- * (tanbih, −½), a word the examiner had to give (−1), or a tajweed mistake
- * (−½). The score comes to 100 with the performance mark (out of 5), the
- * pass mark suggests Pass or Fail, and the examiner decides. The result and
- * comment go to the child's teacher and parents.
+ * Hearing one test, the way the Dubai International Holy Quran Award asks.
+ *
+ * A toolbar stays at the top: the questions as numbered buttons, and three
+ * pens: a slip put right at the bell (tanbih, −½), a word the examiner had
+ * to give (−1), a tajweed mistake (−½). With a pen picked, one tap on a word
+ * marks it, with an Undo; tapping a marked word opens it to change, note or
+ * remove. The Mushaf sits right under the toolbar, the passage asked in
+ * full and the rest dimmed; a swipe turns the page. The score adds up as
+ * words are marked, the pass mark suggests Pass or Fail, and the examiner
+ * decides. The result and comment go to the child's teacher and parents.
  */
 export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teacher" | "admin"; backHref: string }) {
   const { tr } = useLanguage();
@@ -49,6 +57,10 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
   const [page, setPage] = useState(1);
   /** The question being asked, by its number; null shows the Juz as it is. */
   const [asking, setAsking] = useState<number | null>(null);
+  /** The pen a tap marks a word with. */
+  const [pen, setPen] = useState<MistakeKind>("tanbih");
+  /** The last word marked by a tap, for Undo. */
+  const [lastMark, setLastMark] = useState<JuzMistake | null>(null);
 
   const [picked, setPicked] = useState<(WordPlace & { page: number }) | null>(null);
   const [kind, setKind] = useState<MistakeKind>("tanbih");
@@ -57,6 +69,10 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
   const [performance, setPerformance] = useState<number>(MARKS.performance);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState("");
+  const [showMistakes, setShowMistakes] = useState(false);
+  const mushafRef = useRef<HTMLDivElement>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const swipe = useRef<{ x: number; y: number } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -109,18 +125,50 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
     };
   }, [current]);
 
+  const toMushaf = () => mushafRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   const ask = (q: JuzQuestion | null) => {
     setAsking(q?.n ?? null);
     if (q) setPage(q.page);
+    toMushaf();
   };
   const inQuestion = (q: JuzQuestion) => mistakes.filter((m) => questionOf(questions, m.surah, m.ayah)?.n === q.n);
+  const turn = (by: number) => setPage((p) => Math.max(first, Math.min(last, p + by)));
 
-  const openWord = (w: WordPlace, onPage = page) => {
-    if (!canMark) return;
+  /** A tap on a word: marked at once with the pen, or, if already marked, opened to change. */
+  const tapWord = async (w: WordPlace) => {
+    if (!canMark || saving) return;
     const had = mistakes.find((m) => wordKey(m) === wordKey(w));
-    setPicked({ ...w, page: onPage });
-    setKind(had?.kind ?? "tanbih");
-    setNote(had?.note ?? "");
+    if (had) {
+      setPicked({ ...w, page });
+      setKind(had.kind);
+      setNote(had.note ?? "");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const r = await callJuz<{ mistakes: JuzMistake[] }>(api, `/api/juz-tests/${id}/mistakes`, "POST", { ...w, page, kind: pen, note: "" });
+      setMistakes(r.mistakes);
+      setLastMark(r.mistakes.find((m) => wordKey(m) === wordKey(w)) ?? null);
+    } catch (e) {
+      setError(tr((e as Error).message));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async (m: JuzMistake) => {
+    setSaving(true);
+    try {
+      const r = await callJuz<{ mistakes: JuzMistake[] }>(api, `/api/juz-tests/${id}/mistakes?mistake_id=${encodeURIComponent(m.id)}`, "DELETE");
+      setMistakes(r.mistakes);
+      setPicked(null);
+      if (lastMark?.id === m.id) setLastMark(null);
+    } catch (e) {
+      setError(tr((e as Error).message));
+    } finally {
+      setSaving(false);
+    }
   };
 
   const saveMistake = async () => {
@@ -128,19 +176,6 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
     setSaving(true);
     try {
       const r = await callJuz<{ mistakes: JuzMistake[] }>(api, `/api/juz-tests/${id}/mistakes`, "POST", { ...picked, kind, note });
-      setMistakes(r.mistakes);
-      setPicked(null);
-    } catch (e) {
-      setError(tr((e as Error).message));
-    } finally {
-      setSaving(false);
-    }
-  };
-  const removeMistake = async () => {
-    if (!existing) return;
-    setSaving(true);
-    try {
-      const r = await callJuz<{ mistakes: JuzMistake[] }>(api, `/api/juz-tests/${id}/mistakes?mistake_id=${encodeURIComponent(existing.id)}`, "DELETE");
       setMistakes(r.mistakes);
       setPicked(null);
     } catch (e) {
@@ -193,113 +228,153 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
   const where = (s: number, a: number) => `${surahName(s)} ${s}:${a}`;
   const nextQuestion = current && questions ? questions.find((q) => q.n === current.n + 1) ?? null : null;
   const showScore = canMark || test.score !== null;
+  const shownScore = canMark ? score.total : test.score ?? score.total;
+  const toolbar = canMark || (questions && questions.length > 0);
 
   return (
-    <div className="space-y-4 max-w-3xl">
+    <div className="space-y-3 max-w-3xl">
       <Link href={backHref} className="text-[13px] font-semibold text-ink-muted hover:text-ink"><span aria-hidden className="inline-block rtl:rotate-180">←</span> {tr("Back to the day's tests")}</Link>
 
-      <div className="card-quiet p-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <span className="w-11 h-11 rounded-full bg-brand-navy text-white grid place-items-center text-[16px] font-bold tabular-nums">{test.slot}</span>
+      <div className="card-quiet p-3 sm:p-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <span className="w-10 h-10 rounded-full bg-brand-navy text-white grid place-items-center text-[15px] font-bold tabular-nums">{test.slot}</span>
         <div className="min-w-0 flex-1">
-          <p className="page-title text-xl">{test.student_name}</p>
-          <p className="text-[13px] text-ink-muted">
-            {tr("Juz {juz}", { juz: test.juz })} · {tr("page {page}", { page })} · {surahsHere.map((s) => surahName(s.id)).join(" · ")}
-          </p>
+          <p className="page-title text-lg sm:text-xl leading-tight">{test.student_name}</p>
           <p className="text-[12px] text-ink-muted">
-            {dayName(test.test_date, today)}
+            {tr("Juz {juz}", { juz: test.juz })} · {dayName(test.test_date, today)}
             {test.teacher_name ? ` · ${tr("Teacher: {name}", { name: test.teacher_name })}` : ""}
           </p>
         </div>
-        {test.score !== null && <span className="text-[15px] font-bold tabular-nums text-ink">{half(test.score)}/100</span>}
+        {showScore && (
+          <button
+            type="button"
+            onClick={() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+            className="text-end leading-tight"
+            aria-label={tr("Score")}
+          >
+            <span className="block text-[20px] font-bold tabular-nums text-ink">
+              {half(shownScore)}
+              <span className="text-[12px] font-normal text-ink-muted">/100</span>
+            </span>
+            {canMark && !test.result && (
+              <span className={`block text-[11px] font-semibold ${suggests === "pass" ? "text-green-700 dark:text-green-300" : "text-red-700 dark:text-red-300"}`}>
+                {suggests === "pass" ? tr("On course to pass") : tr("Below the pass mark")}
+              </span>
+            )}
+          </button>
+        )}
         <StatusPill status={status} waitingLabel={tr("Not yet")} />
       </div>
 
       {error && <ErrorNote>{error}</ErrorNote>}
 
-      {questions && (
-        <SectionCard title={tr("Questions")} note={tr("{count} across the Juz", { count: questions.length })}>
-          <ol className="grid gap-1.5">
-            {questions.map((q) => {
-              const here = inQuestion(q);
-              const on = q.n === asking;
-              return (
-                <li key={q.n}>
+      {/* The toolbar: questions and pens, always in reach while listening. */}
+      {toolbar && (
+        <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] md:top-0 z-30 -mx-1 px-1 py-1.5 sm:py-2 bg-surface-bg/95 backdrop-blur space-y-1.5 sm:space-y-2">
+          {questions && questions.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar" role="group" aria-label={tr("Questions")}>
+              {questions.map((q) => {
+                const on = q.n === asking;
+                const n = inQuestion(q).length;
+                return (
                   <button
+                    key={q.n}
                     type="button"
                     onClick={() => ask(on ? null : q)}
                     aria-pressed={on}
-                    className={`w-full flex items-center gap-3 rounded-xl border px-3 py-2 text-start transition ${
-                      on ? "border-brand-navy bg-brand-navy/5 dark:bg-brand-gold/10" : "border-surface-border hover:bg-surface-bg"
+                    aria-label={tr("Question {n}", { n: q.n })}
+                    className={`relative min-w-10 h-10 sm:min-w-11 sm:h-11 px-3 rounded-xl border-2 text-[15px] font-bold tabular-nums flex-shrink-0 transition ${
+                      on ? "bg-brand-navy border-brand-navy text-white" : "border-surface-border bg-surface-card text-ink"
                     }`}
                   >
-                    <span className={`w-7 h-7 rounded-full grid place-items-center text-[13px] font-bold tabular-nums flex-shrink-0 ${on ? "bg-brand-navy text-white" : "bg-surface-bg text-ink"}`}>
-                      {q.n}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[14px] font-semibold text-ink">
-                        {where(q.surah, q.ayah)} <span className="text-ink-muted font-normal">→ {q.end_surah === q.surah ? q.end_ayah : `${surahName(q.end_surah)} ${q.end_surah}:${q.end_ayah}`}</span>
-                      </span>
-                      <span className="block text-[12px] text-ink-muted">
-                        {q.page === q.end_page ? tr("page {page}", { page: q.page }) : tr("pages {from}–{to}", { from: q.page, to: q.end_page })}
-                        {here.length ? ` · ${count(here)}` : ""}
-                      </span>
-                    </span>
-                    {here.length > 0 && (
-                      <span className="flex gap-0.5" aria-hidden>
-                        {here.slice(0, 6).map((m) => (
-                          <span key={m.id} className={`w-2 h-2 rounded-full ${MISTAKE_DOT[m.kind]}`} />
-                        ))}
-                      </span>
+                    {q.n}
+                    {n > 0 && (
+                      <span className="absolute -top-1.5 -end-1.5 min-w-5 h-5 px-1 rounded-full bg-red-600 text-white text-[11px] leading-5 font-bold">{n}</span>
                     )}
                   </button>
-                </li>
-              );
-            })}
-          </ol>
-        </SectionCard>
-      )}
-
-      {current && (
-        <div className="rounded-2xl border-2 border-brand-navy/30 bg-brand-navy/5 dark:bg-brand-gold/10 p-4 space-y-2">
-          <p className="eyebrow">{tr("Question {n} of {count}", { n: current.n, count: questions?.length ?? 0 })}</p>
-          <p className="text-[15px] text-ink">
-            {tr("Read the opening of {start} to the student. They carry on to {end}.", {
-              start: where(current.surah, current.ayah),
-              end: where(current.end_surah, current.end_ayah),
-            })}
-          </p>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => ask(null)}
+                aria-pressed={asking === null}
+                className={`h-10 sm:h-11 px-3 rounded-xl border-2 text-[13px] font-semibold flex-shrink-0 transition ${
+                  asking === null ? "bg-brand-navy border-brand-navy text-white" : "border-surface-border bg-surface-card text-ink"
+                }`}
+              >
+                {tr("Whole Juz")}
+              </button>
+            </div>
+          )}
           {canMark && (
-            <p className="text-[12px] text-ink-muted">
-              {tr("Ring the bell at a slip: if they put it right, tap the word as a bell (−½). If you have to give them the word, mark it memorization (−1). Tajweed mistakes are −½.")}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar" role="radiogroup" aria-label={tr("Mark with")}>
+              {MISTAKE_KINDS.map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="radio"
+                  aria-checked={pen === k}
+                  onClick={() => setPen(k)}
+                  className={`h-10 sm:h-11 px-3 rounded-xl border-2 text-[13px] font-semibold whitespace-nowrap flex-shrink-0 transition ${pen === k ? PEN_ON[k] : PEN_OFF[k]}`}
+                >
+                  {k === "tanbih" ? tr("Bell") : k === "memorization" ? tr("Word given") : tr("Tajweed")}{" "}
+                  <span className="tabular-nums opacity-90">−{half(DEDUCT[k])}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {canMark && (
+            // One line, always there, so the toolbar keeps its height: the last
+            // mark with its Undo, or how marking works.
+            <p className="min-h-5 flex items-center gap-2 text-[12px] text-ink-muted" aria-live="polite">
+              {lastMark ? (
+                <>
+                  <span className={`w-2 h-2 rounded-full flex-shrink-0 ${MISTAKE_DOT[lastMark.kind]}`} aria-hidden />
+                  <span className="truncate">
+                    {tr("{kind} marked on {where}", { kind: kindLabel(lastMark.kind), where: `${surahName(lastMark.surah)} ${lastMark.surah}:${lastMark.ayah}` })}
+                  </span>
+                  <button type="button" disabled={saving} onClick={() => remove(lastMark)} className="font-semibold text-ink underline underline-offset-2 flex-shrink-0">
+                    {tr("Undo")}
+                  </button>
+                </>
+              ) : (
+                <span className="truncate">{tr("Pick a pen, then tap the word. Tap a marked word to change it.")}</span>
+              )}
             </p>
           )}
-          <div className="flex flex-wrap gap-2 pt-1">
-            {nextQuestion ? (
-              <button type="button" onClick={() => ask(nextQuestion)} className="btn btn-primary text-[13px]">
-                {tr("Next question")} →
-              </button>
-            ) : (
-              <button type="button" onClick={() => ask(null)} className="btn btn-primary text-[13px]">
-                {tr("Done: to the result")}
-              </button>
-            )}
-            {canMark && !test.result && inQuestion(current).length === 0 && (
-              <button type="button" disabled={saving} onClick={() => redraw(current)} className="btn btn-secondary text-[13px]">
-                {tr("Change this question")}
-              </button>
-            )}
-            <button type="button" onClick={() => ask(null)} className="btn btn-ghost text-[13px]">
-              {tr("Show the whole Juz")}
-            </button>
-          </div>
         </div>
       )}
 
-      {canMark && !current && (
-        <p className="text-[12px] text-ink-muted">{tr("Tap a word to mark it: violet a bell, red memorization, amber tajweed.")}</p>
+      {current && (
+        <div className="rounded-xl border border-brand-navy/25 bg-brand-navy/5 dark:bg-brand-gold/10 px-3 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <p className="min-w-0 flex-1 text-[14px] text-ink">
+            <span className="font-semibold">{tr("Question {n} of {count}", { n: current.n, count: questions?.length ?? 0 })}:</span>{" "}
+            {tr("read from {start}, they carry on to {end}", {
+              start: where(current.surah, current.ayah),
+              end: current.end_surah === current.surah ? `${current.end_surah}:${current.end_ayah}` : where(current.end_surah, current.end_ayah),
+            })}
+          </p>
+          {canMark && !test.result && inQuestion(current).length === 0 && (
+            <button type="button" disabled={saving} onClick={() => redraw(current)} className="text-[12px] font-semibold text-ink-muted underline underline-offset-2">
+              {tr("Change this question")}
+            </button>
+          )}
+        </div>
       )}
 
-      <div className="mushaf-root">
+      <div
+        ref={mushafRef}
+        className="mushaf-root scroll-mt-36"
+        onTouchStart={(e) => (swipe.current = { x: e.touches[0].clientX, y: e.touches[0].clientY })}
+        onTouchEnd={(e) => {
+          const s = swipe.current;
+          swipe.current = null;
+          if (!s) return;
+          const dx = e.changedTouches[0].clientX - s.x;
+          const dy = e.changedTouches[0].clientY - s.y;
+          // The Mushaf turns to the left: a swipe to the right brings the next page.
+          if (Math.abs(dx) > 70 && Math.abs(dy) < 50) turn(dx > 0 ? 1 : -1);
+        }}
+      >
         <div className="mushaf-page relative mx-auto bg-[var(--mushaf-page)] text-[var(--mushaf-ink)] flex flex-col aspect-[1/1.545] overflow-hidden rounded-sm shadow-[0_1px_4px_rgba(60,45,20,0.12)]">
           <div className="relative px-[5%] pt-[3%] pb-[4%] flex flex-col flex-1 min-h-0" dir="rtl" lang="ar">
             <QcfMushafPage
@@ -307,7 +382,7 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
               layout={carried === null ? null : layout}
               playingKey={null}
               onAyahClick={() => {}}
-              onWordClick={canMark ? (w) => openWord(w) : undefined}
+              onWordClick={canMark ? (w) => tapWord(w) : undefined}
               wordMarks={marks}
               carriedWords={carried ?? 0}
               ayahState={ayahState}
@@ -318,125 +393,167 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
 
       <div className="flex items-center justify-between gap-2" dir="ltr">
         {/* The Mushaf turns to the left: the next page is on the left. */}
-        <button type="button" disabled={page >= last} onClick={() => setPage((p) => Math.min(last, p + 1))} className="btn btn-secondary">
+        <button type="button" disabled={page >= last} onClick={() => turn(1)} className="btn btn-secondary">
           ← {tr("Next page")}
         </button>
-        <span className="text-[13px] text-ink-muted tabular-nums">
-          {page - first + 1} / {last - first + 1}
+        <span className="text-[12px] text-ink-muted tabular-nums text-center">
+          {tr("page {page}", { page })}
+          <span className="hidden sm:inline"> · {surahsHere.map((s) => surahName(s.id)).join(" · ")}</span>
         </span>
-        <button type="button" disabled={page <= first} onClick={() => setPage((p) => Math.max(first, p - 1))} className="btn btn-secondary">
+        <button type="button" disabled={page <= first} onClick={() => turn(-1)} className="btn btn-secondary">
           {tr("Previous page")} →
         </button>
       </div>
 
-      <SectionCard title={tr("Mistakes")} note={mistakes.length ? count(mistakes) : undefined}>
-        <MistakeList
-          mistakes={mistakes}
-          questions={questions}
-          onPick={
-            canMark
-              ? (m) => {
-                  setPage(m.page);
-                  openWord(m, m.page);
-                }
-              : (m) => setPage(m.page)
-          }
-        />
+      {current &&
+        (nextQuestion ? (
+          <button type="button" onClick={() => ask(nextQuestion)} className="btn btn-primary w-full min-h-12 text-[15px]">
+            {tr("Next question")} ({nextQuestion.n}/{questions?.length}) →
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setAsking(null);
+              resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+            className="btn btn-primary w-full min-h-12 text-[15px]"
+          >
+            {tr("Done: to the result")} ↓
+          </button>
+        ))}
+
+      <SectionCard
+        title={tr("Mistakes")}
+        note={
+          mistakes.length ? (
+            <button type="button" onClick={() => setShowMistakes((v) => !v)} className="underline underline-offset-2">
+              {count(mistakes)} · {showMistakes ? tr("Hide") : tr("Show")}
+            </button>
+          ) : undefined
+        }
+      >
+        {mistakes.length === 0 || showMistakes ? (
+          <MistakeList
+            mistakes={mistakes}
+            questions={questions}
+            onPick={(m) => {
+              setPage(m.page);
+              if (canMark) {
+                setPicked({ surah: m.surah, ayah: m.ayah, word: m.word, page: m.page });
+                setKind(m.kind);
+                setNote(m.note ?? "");
+              } else toMushaf();
+            }}
+          />
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {mistakes.map((m) => (
+              <span key={m.id} className={`w-2.5 h-2.5 rounded-full ${MISTAKE_DOT[m.kind]}`} aria-hidden />
+            ))}
+          </div>
+        )}
       </SectionCard>
 
-      <SectionCard title={tr("Result")} note={test.tested_at && test.examiner_name ? tr("Heard by {name}", { name: test.examiner_name }) : undefined}>
-        <div className="space-y-3">
-          {showScore && (
-            <div className="rounded-xl border border-surface-border divide-y divide-surface-border">
-              <ScoreRow
-                label={tr("Memorization")}
-                of={MARKS.memorization}
-                value={score.memorization}
-                detail={[
-                  score.counts.tanbih ? tr("{count} × bell −{each}", { count: score.counts.tanbih, each: half(DEDUCT.tanbih) }) : "",
-                  score.counts.memorization ? tr("{count} × word given −{each}", { count: score.counts.memorization, each: half(DEDUCT.memorization) }) : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              />
-              <ScoreRow
-                label={tr("Tajweed")}
-                of={MARKS.tajweed}
-                value={score.tajweed}
-                detail={score.counts.tajweed ? tr("{count} × tajweed −{each}", { count: score.counts.tajweed, each: half(DEDUCT.tajweed) }) : ""}
-              />
-              <div className="flex items-center justify-between gap-3 px-3 py-2">
-                <span className="text-[14px] text-ink">
-                  {tr("Performance and voice")} <span className="text-ink-muted">/ {MARKS.performance}</span>
-                </span>
-                {canMark ? (
-                  <select
-                    value={performance}
-                    onChange={(e) => setPerformance(Number(e.target.value))}
-                    aria-label={tr("Performance and voice")}
-                    className="bg-surface-card border border-surface-border rounded-lg px-2 py-1 text-[14px] tabular-nums"
+      <div ref={resultRef} className="scroll-mt-36">
+        <SectionCard title={tr("Result")} note={test.tested_at && test.examiner_name ? tr("Heard by {name}", { name: test.examiner_name }) : undefined}>
+          <div className="space-y-3">
+            {showScore && (
+              <div className="rounded-xl border border-surface-border divide-y divide-surface-border">
+                <ScoreRow
+                  label={tr("Memorization")}
+                  of={MARKS.memorization}
+                  value={score.memorization}
+                  detail={[
+                    score.counts.tanbih ? tr("{count} × bell −{each}", { count: score.counts.tanbih, each: half(DEDUCT.tanbih) }) : "",
+                    score.counts.memorization ? tr("{count} × word given −{each}", { count: score.counts.memorization, each: half(DEDUCT.memorization) }) : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                />
+                <ScoreRow
+                  label={tr("Tajweed")}
+                  of={MARKS.tajweed}
+                  value={score.tajweed}
+                  detail={score.counts.tajweed ? tr("{count} × tajweed −{each}", { count: score.counts.tajweed, each: half(DEDUCT.tajweed) }) : ""}
+                />
+                <div className="px-3 py-2 space-y-1.5">
+                  <span className="block text-[14px] text-ink">
+                    {tr("Performance and voice")} <span className="text-ink-muted">/ {MARKS.performance}</span>
+                  </span>
+                  {canMark ? (
+                    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={tr("Performance and voice")}>
+                      {[...PERFORMANCE_STEPS].reverse().map((p) => (
+                        <button
+                          key={p}
+                          type="button"
+                          role="radio"
+                          aria-checked={performance === p}
+                          onClick={() => setPerformance(p)}
+                          className={`min-w-10 h-10 px-2 rounded-lg border text-[13px] font-semibold tabular-nums transition ${
+                            performance === p ? "bg-brand-navy border-brand-navy text-white" : "border-surface-border text-ink"
+                          }`}
+                        >
+                          {half(p)}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-[14px] font-semibold tabular-nums">{half(score.performance)}</span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-3 px-3 py-2.5 bg-surface-bg/60">
+                  <span className="text-[14px] font-semibold text-ink">{tr("Score")}</span>
+                  <span className="text-[18px] font-bold tabular-nums text-ink">
+                    {half(shownScore)} <span className="text-[13px] font-normal text-ink-muted">/ 100</span>
+                  </span>
+                </div>
+              </div>
+            )}
+            {canMark ? (
+              <>
+                <p className="text-[12px] text-ink-muted">
+                  {tr("Pass mark {mark}: this score suggests {result}. The result is yours to give.", {
+                    mark: passMark,
+                    result: suggests === "pass" ? tr("Pass") : tr("Fail"),
+                  })}
+                </p>
+                <label className="block">
+                  <span className="block text-[12px] font-semibold text-ink-muted mb-1.5">{tr("Comment for the teacher and parent")}</span>
+                  <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={3} maxLength={1000} className={`${field} resize-none`} />
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => decide("pass")}
+                    className={`btn ${test.result === "pass" ? "bg-green-700 text-white" : "btn-secondary"} w-full min-h-12 ${
+                      !test.result && suggests === "pass" ? "ring-2 ring-green-600 ring-offset-2 ring-offset-surface-card" : ""
+                    }`}
                   >
-                    {PERFORMANCE_STEPS.map((p) => (
-                      <option key={p} value={p}>
-                        {half(p)}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="text-[14px] font-semibold tabular-nums">{half(score.performance)}</span>
-                )}
-              </div>
-              <div className="flex items-center justify-between gap-3 px-3 py-2.5 bg-surface-bg/60">
-                <span className="text-[14px] font-semibold text-ink">{tr("Score")}</span>
-                <span className="text-[18px] font-bold tabular-nums text-ink">
-                  {half(canMark ? score.total : test.score ?? score.total)} <span className="text-[13px] font-normal text-ink-muted">/ 100</span>
-                </span>
-              </div>
-            </div>
-          )}
-          {canMark ? (
-            <>
-              <p className="text-[12px] text-ink-muted">
-                {tr("Pass mark {mark}: this score suggests {result}. The result is yours to give.", {
-                  mark: passMark,
-                  result: suggests === "pass" ? tr("Pass") : tr("Fail"),
-                })}
-              </p>
-              <label className="block">
-                <span className="block text-[12px] font-semibold text-ink-muted mb-1.5">{tr("Comment for the teacher and parent")}</span>
-                <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={3} maxLength={1000} className={`${field} resize-none`} />
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => decide("pass")}
-                  className={`btn ${test.result === "pass" ? "bg-green-700 text-white" : "btn-secondary"} w-full ${
-                    !test.result && suggests === "pass" ? "ring-2 ring-green-600 ring-offset-2 ring-offset-surface-card" : ""
-                  }`}
-                >
-                  ✓ {tr("Pass")}
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => decide("fail")}
-                  className={`btn ${test.result === "fail" ? "bg-red-700 text-white" : "btn-secondary"} w-full ${
-                    !test.result && suggests === "fail" ? "ring-2 ring-red-600 ring-offset-2 ring-offset-surface-card" : ""
-                  }`}
-                >
-                  ✕ {tr("Fail")}
-                </button>
-              </div>
-              {saved && <p className="text-[13px] font-semibold text-green-700 dark:text-green-300">{saved}</p>}
-            </>
-          ) : test.comment ? (
-            <p className="text-[14px] text-ink-body font-serif italic">“{test.comment}”</p>
-          ) : (
-            !showScore && <p className="text-[13px] text-ink-muted">{test.test_date > today ? tr("This test is booked for a later day.") : tr("No result yet.")}</p>
-          )}
-        </div>
-      </SectionCard>
+                    ✓ {tr("Pass")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => decide("fail")}
+                    className={`btn ${test.result === "fail" ? "bg-red-700 text-white" : "btn-secondary"} w-full min-h-12 ${
+                      !test.result && suggests === "fail" ? "ring-2 ring-red-600 ring-offset-2 ring-offset-surface-card" : ""
+                    }`}
+                  >
+                    ✕ {tr("Fail")}
+                  </button>
+                </div>
+                {saved && <p className="text-[13px] font-semibold text-green-700 dark:text-green-300">{saved}</p>}
+              </>
+            ) : test.comment ? (
+              <p className="text-[14px] text-ink-body font-serif italic">“{test.comment}”</p>
+            ) : (
+              !showScore && <p className="text-[13px] text-ink-muted">{test.test_date > today ? tr("This test is booked for a later day.") : tr("No result yet.")}</p>
+            )}
+          </div>
+        </SectionCard>
+      </div>
 
       {picked && (
         <Modal
@@ -445,29 +562,28 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
           onClose={() => setPicked(null)}
         >
           <div className="p-5 space-y-4">
-            <div className="grid gap-2">
+            <div className="grid grid-cols-3 gap-2">
               {MISTAKE_KINDS.map((k) => (
                 <button
                   key={k}
                   type="button"
                   onClick={() => setKind(k)}
                   aria-pressed={kind === k}
-                  className={`rounded-xl border-2 px-3 py-2.5 text-start transition ${kind === k ? KIND_STYLE[k] : "border-surface-border text-ink"}`}
+                  className={`rounded-xl border-2 px-2 py-2.5 text-center transition ${kind === k ? PEN_ON[k] : PEN_OFF[k]}`}
                 >
-                  <span className="flex items-center justify-between gap-3">
-                    <span className="text-[14px] font-semibold">{kindLabel(k)}</span>
-                    <span className="text-[13px] font-bold tabular-nums">−{half(DEDUCT[k])}</span>
-                  </span>
-                  <span className="block text-[12px] opacity-80">
-                    {k === "tanbih"
-                      ? tr("A slip they put right when you rang the bell")
-                      : k === "memorization"
-                        ? tr("You had to give them the word")
-                        : tr("A tajweed rule not kept")}
-                  </span>
+                  <span className="block text-[13px] font-semibold">{k === "tanbih" ? tr("Bell") : k === "memorization" ? tr("Word given") : tr("Tajweed")}</span>
+                  <span className="block text-[12px] tabular-nums opacity-90">−{half(DEDUCT[k])}</span>
                 </button>
               ))}
             </div>
+            <p className="text-[12px] text-ink-muted">
+              {kindLabel(kind)}:{" "}
+              {kind === "tanbih"
+                ? tr("A slip they put right when you rang the bell")
+                : kind === "memorization"
+                  ? tr("You had to give them the word")
+                  : tr("A tajweed rule not kept")}
+            </p>
             <label className="block">
               <span className="block text-[12px] font-semibold text-ink-muted mb-1.5">{tr("Note (optional)")}</span>
               <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} className={field} placeholder={tr("e.g. Madd too short")} />
@@ -477,7 +593,7 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
                 {tr("Save")}
               </button>
               {existing && (
-                <button type="button" disabled={saving} onClick={removeMistake} className="btn btn-destructive">
+                <button type="button" disabled={saving} onClick={() => remove(existing)} className="btn btn-destructive">
                   {tr("Remove")}
                 </button>
               )}
