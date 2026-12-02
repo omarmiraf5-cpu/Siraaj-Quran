@@ -279,8 +279,8 @@ export function QcfMushafPage({
   onAyahClick: (surah: number, ayah: number) => void;
   /** Word by word, for an examiner marking mistakes: a tap gives the word rather than its ayah. */
   onWordClick?: (word: WordPlace) => void;
-  /** Words marked as mistakes, by wordKey: tajweed in amber, memorization in red. */
-  wordMarks?: Record<string, "tajweed" | "memorization">;
+  /** Words marked as mistakes, by wordKey: tajweed in amber, a bell (tanbih) in violet, a word given (memorization) in red. */
+  wordMarks?: Record<string, "tajweed" | "tanbih" | "memorization">;
   /** See useCarriedWords. */
   carriedWords?: number;
   /**
@@ -570,6 +570,8 @@ export function QcfMushafPage({
                         : "bg-[#c4a95a]/20 rounded"
                       : mark === "tajweed"
                       ? "bg-amber-300/80 dark:bg-amber-600/50 rounded"
+                      : mark === "tanbih"
+                      ? "bg-violet-300/80 dark:bg-violet-700/50 rounded"
                       : mark === "memorization"
                         ? "bg-red-300/80 dark:bg-red-700/50 rounded"
                         : playing

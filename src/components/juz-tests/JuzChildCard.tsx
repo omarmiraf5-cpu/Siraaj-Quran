@@ -90,6 +90,7 @@ export function JuzChildCard({ studentId, firstName, role = "parent" }: { studen
                     <span className="block text-[14px] font-semibold text-ink">{tr("Juz {juz}", { juz: t.juz })}</span>
                     <span className="block text-[12px] text-ink-muted">
                       {dayName(t.test_date, today)}
+                      {t.score !== null && t.score !== undefined ? ` · ${t.score}/100` : ""}
                       {list.length ? ` · ${count(list)}` : ""}
                     </span>
                   </span>
@@ -104,7 +105,7 @@ export function JuzChildCard({ studentId, firstName, role = "parent" }: { studen
                     </p>
                     {status === "missed" && <p className="text-[12px] text-ink-muted">{tr("This test's day went by without it being heard. Their teacher will book it again.")}</p>}
                     {t.comment && <p className="text-[13px] text-ink-body font-serif italic leading-snug">“{t.comment}”</p>}
-                    {list.length > 0 && <MistakeList mistakes={list} />}
+                    {list.length > 0 && <MistakeList mistakes={list} questions={t.questions} />}
                   </div>
                 )}
               </li>

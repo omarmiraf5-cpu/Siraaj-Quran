@@ -204,29 +204,36 @@ export interface JuzResultEmail {
   comment: string | null;
   tajweed: number;
   memorization: number;
+  /** Slips put right at the examiner's bell. */
+  tanbih?: number;
+  /** Out of 100, where the test was marked that way. */
+  score?: number | null;
 }
 
-/** "2 tajweed and 1 memorization mistake": what the examiner marked, or null for none. */
-export function mistakeWords(tajweed: number, memorization: number): string | null {
+/** "2 slips put right at the bell, 1 word given and 1 tajweed mistake": what the examiner marked, or null for none. */
+export function mistakeWords(tajweed: number, memorization: number, tanbih = 0): string | null {
+  const s = (n: number) => (n === 1 ? "" : "s");
   const parts = [
-    ...(tajweed ? [`${tajweed} tajweed`] : []),
-    ...(memorization ? [`${memorization} memorization`] : []),
+    ...(tanbih ? [`${tanbih} slip${s(tanbih)} put right at the bell`] : []),
+    ...(memorization ? [`${memorization} word${s(memorization)} the examiner had to give`] : []),
+    ...(tajweed ? [`${tajweed} tajweed mistake${s(tajweed)}`] : []),
   ];
   if (parts.length === 0) return null;
-  return `${parts.join(" and ")} mistake${tajweed + memorization === 1 ? "" : "s"}`;
+  return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 }
 
 /** A Juz test heard: passed, or to be revised and booked again. */
 export function juzTestResultMessage(school: string, to: ParentContact, r: JuzResultEmail, replyTo?: string): OutgoingEmail {
   const greeting = greetingFor(to.name);
   const title = r.passed ? `${r.child} passed Juz ${r.juz}` : `${r.child}'s Juz ${r.juz} test`;
+  const scored = r.score !== null && r.score !== undefined ? ` with ${r.score} out of 100` : "";
   const result = r.passed
-    ? `${r.child} passed the test on Juz ${r.juz}, MashaAllah.`
-    : `${r.child} didn't pass the test on Juz ${r.juz} this time. Their teacher will help them revise it and book it again.`;
+    ? `${r.child} passed the test on Juz ${r.juz}${scored}, MashaAllah.`
+    : `${r.child} didn't pass the test on Juz ${r.juz} this time${scored}. Their teacher will help them revise it and book it again.`;
   const resultHtml = r.passed
-    ? `${b(r.child)} passed the test on ${b(`Juz ${r.juz}`)}, MashaAllah.`
-    : `${b(r.child)} didn't pass the test on ${b(`Juz ${r.juz}`)} this time. Their teacher will help them revise it and book it again.`;
-  const marked = mistakeWords(r.tajweed, r.memorization);
+    ? `${b(r.child)} passed the test on ${b(`Juz ${r.juz}`)}${scored ? ` with ${b(`${r.score} out of 100`)}` : ""}, MashaAllah.`
+    : `${b(r.child)} didn't pass the test on ${b(`Juz ${r.juz}`)} this time${scored ? ` (${b(`${r.score} out of 100`)})` : ""}. Their teacher will help them revise it and book it again.`;
+  const marked = mistakeWords(r.tajweed, r.memorization, r.tanbih ?? 0);
   const extra = [...(marked ? [`The examiner marked ${marked}.`] : []), ...(r.comment ? [`The examiner wrote: “${r.comment}”`] : [])];
   return {
     from: EMAIL_FROM,

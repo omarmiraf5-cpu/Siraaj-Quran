@@ -4,7 +4,8 @@ import { formatDay } from "@/data/demo";
 import { addDays } from "@/lib/planDates";
 import { getSurahById } from "@/data/mushaf-index";
 import { useLanguage } from "@/components/LanguageProvider";
-import type { JuzMistake, JuzTestStatus } from "@/lib/juzTests";
+import type { JuzMistake, JuzTestStatus, MistakeKind } from "@/lib/juzTests";
+import { questionOf, type JuzQuestion } from "@/lib/juzQuestions";
 
 /* Shared pieces of the Juz test pages: how a test's state, a day and a
    mistake are written, the same wherever they appear. */
@@ -49,10 +50,33 @@ export function useSurahName() {
   };
 }
 
+/** A mark's colour, the same on the Mushaf page and in the lists. */
+export const MISTAKE_DOT: Record<MistakeKind, string> = {
+  tajweed: "bg-amber-500",
+  tanbih: "bg-violet-500",
+  memorization: "bg-red-600",
+};
+
+/** What a kind of mark is called: a bell, a word given, a tajweed mistake. */
+export function useMistakeLabel() {
+  const { tr } = useLanguage();
+  return (kind: MistakeKind) => (kind === "tajweed" ? tr("Tajweed") : kind === "tanbih" ? tr("Bell (tanbih)") : tr("Memorization"));
+}
+
 /** Each mistake: where it was, what kind, and the examiner's note. */
-export function MistakeList({ mistakes, onPick }: { mistakes: JuzMistake[]; onPick?: (m: JuzMistake) => void }) {
+export function MistakeList({
+  mistakes,
+  onPick,
+  questions,
+}: {
+  mistakes: JuzMistake[];
+  onPick?: (m: JuzMistake) => void;
+  /** The test's questions, to say which one each mistake was in. */
+  questions?: JuzQuestion[] | null;
+}) {
   const { tr } = useLanguage();
   const surahName = useSurahName();
+  const label = useMistakeLabel();
   if (mistakes.length === 0) return <p className="text-[12px] text-ink-muted">{tr("No mistakes marked.")}</p>;
   return (
     <ul className="divide-y divide-surface-border">
@@ -60,7 +84,7 @@ export function MistakeList({ mistakes, onPick }: { mistakes: JuzMistake[]; onPi
         const body = (
           <>
             <span
-              className={`mt-0.5 inline-block w-2 h-2 rounded-full flex-shrink-0 ${m.kind === "tajweed" ? "bg-amber-500" : "bg-red-600"}`}
+              className={`mt-0.5 inline-block w-2 h-2 rounded-full flex-shrink-0 ${MISTAKE_DOT[m.kind] ?? "bg-red-600"}`}
               aria-hidden
             />
             <span className="min-w-0 flex-1">
@@ -68,7 +92,11 @@ export function MistakeList({ mistakes, onPick }: { mistakes: JuzMistake[]; onPi
                 {surahName(m.surah)} {m.surah}:{m.ayah} · {tr("word {word}", { word: m.word })}
               </span>
               <span className="block text-[12px] text-ink-muted">
-                {m.kind === "tajweed" ? tr("Tajweed") : tr("Memorization")} · {tr("page {page}", { page: m.page })}
+                {(() => {
+                  const q = questionOf(questions, m.surah, m.ayah);
+                  return q ? `${tr("Question {n}", { n: q.n })} · ` : "";
+                })()}
+                {label(m.kind)} · {tr("page {page}", { page: m.page })}
                 {m.note ? ` · ${m.note}` : ""}
               </span>
             </span>
@@ -90,15 +118,17 @@ export function MistakeList({ mistakes, onPick }: { mistakes: JuzMistake[]; onPi
   );
 }
 
-/** "2 tajweed · 1 memorization", or nothing. */
+/** "1 bell · 1 memorization · 2 tajweed", or nothing. */
 export function useMistakeCount() {
   const { tr } = useLanguage();
   return (mistakes: JuzMistake[]) => {
     const tajweed = mistakes.filter((m) => m.kind === "tajweed").length;
-    const memo = mistakes.length - tajweed;
+    const bells = mistakes.filter((m) => m.kind === "tanbih").length;
+    const memo = mistakes.length - tajweed - bells;
     return [
-      tajweed ? tr("{count} tajweed", { count: tajweed }) : "",
+      bells ? (bells === 1 ? tr("1 bell") : tr("{count} bells", { count: bells })) : "",
       memo ? tr("{count} memorization", { count: memo }) : "",
+      tajweed ? tr("{count} tajweed", { count: tajweed }) : "",
     ]
       .filter(Boolean)
       .join(" · ");

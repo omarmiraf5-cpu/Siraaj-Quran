@@ -16,7 +16,9 @@ export async function GET(req: NextRequest) {
   const studentId = req.nextUrl.searchParams.get("student_id") ?? "";
   try {
     if (!(await maySee(ctx, studentId))) return NextResponse.json({ error: "No such student" }, { status: 404 });
-    const tests = await testsOf(ctx.admin, ctx.me.school_id, [studentId]);
+    // A test's questions stay with the examiners until it's marked.
+    const staff = ctx.me.role === "admin" || ctx.me.role === "teacher";
+    const tests = (await testsOf(ctx.admin, ctx.me.school_id, [studentId])).map((t) => (staff || t.result ? t : { ...t, questions: null }));
     const mistakes = await mistakesOf(ctx.admin, tests.filter((t) => t.mistakes > 0).map((t) => t.id));
     return NextResponse.json({
       enabled: true,

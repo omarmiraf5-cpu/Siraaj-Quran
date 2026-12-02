@@ -2,6 +2,7 @@ import { addDays } from "@/lib/planDates";
 import { isInstructionalDay, isoWeekday, type SchoolCalendar } from "@/lib/schoolCalendar";
 import { JUZ_START_PAGES, PAGE_STARTS, TOTAL_PAGES } from "@/data/mushaf-index";
 import { JUZ_STARTS } from "@/data/juz-index";
+import type { JuzQuestion } from "@/lib/juzQuestions";
 
 /**
  * Juz tests: the rules both the server and the sample portal answer by.
@@ -21,7 +22,13 @@ export const DEFAULT_DAILY_TESTS = 10;
 export const BOOK_AHEAD_DAYS = 5;
 
 export type JuzResult = "pass" | "fail";
-export type MistakeKind = "tajweed" | "memorization";
+/**
+ * What a marked word was: a tajweed mistake; a slip the student put right
+ * when the examiner rang the bell (tanbih); or a word the examiner had to
+ * give them (memorization, a fath).
+ */
+export type MistakeKind = "tajweed" | "tanbih" | "memorization";
+export const MISTAKE_KINDS: MistakeKind[] = ["tanbih", "memorization", "tajweed"];
 /** A test as people see it: waiting for its day, heard, or its day gone by unheard. */
 export type JuzTestStatus = "booked" | "passed" | "failed" | "missed" | "cancelled";
 
@@ -40,6 +47,12 @@ export interface JuzTest {
   cancelled_at: string | null;
   created_at: string;
   mistakes: number;
+  /** The passages asked, drawn when the examiner first opens the test; null before then, and for tests from before questions. */
+  questions: JuzQuestion[] | null;
+  /** The examiner's performance and voice mark, out of 5. */
+  performance: number | null;
+  /** Out of 100, saved with the result. */
+  score: number | null;
 }
 
 export interface JuzMistake {

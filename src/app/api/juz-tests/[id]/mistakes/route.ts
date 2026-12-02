@@ -26,7 +26,9 @@ async function examinerTest(id: string) {
   return { ctx, test };
 }
 
-// POST { kind, page, surah, ayah, word, note? } → marks (or re-marks) a word.
+// POST { kind: "tanbih" | "memorization" | "tajweed", page, surah, ayah, word, note? }
+// → marks (or re-marks) a word: a slip put right at the bell, a word the
+// examiner gave, or a tajweed mistake.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const found = await examinerTest(id);
@@ -35,13 +37,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   try {
     const body = (await req.json().catch(() => null)) ?? {};
-    const kind = body.kind === "tajweed" || body.kind === "memorization" ? body.kind : null;
+    const kind = body.kind === "tajweed" || body.kind === "memorization" || body.kind === "tanbih" ? body.kind : null;
     const page = Number(body.page);
     const surah = Number(body.surah);
     const ayah = Number(body.ayah);
     const word = Number(body.word);
     const [first, last] = juzPages(test.juz);
-    if (!kind) return NextResponse.json({ error: "Pick Tajweed or Memorization" }, { status: 400 });
+    if (!kind) return NextResponse.json({ error: "Pick what kind of mistake it was" }, { status: 400 });
     if (
       ![page, surah, ayah, word].every(Number.isInteger) ||
       page < first ||
@@ -61,6 +63,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         { test_id: id, school_id: ctx.me.school_id, kind, page, surah, ayah, word, note, marked_by: ctx.me.id },
         { onConflict: "test_id,surah,ayah,word" }
       );
+    // A bell mark, before the update that adds it.
+    if (error?.code === "23514") {
+      return NextResponse.json({ error: "Marking a bell needs the Juz test questions update run in Supabase first." }, { status: 409 });
+    }
     if (error) throw error;
     const mistakes = await mistakesOf(ctx.admin, [id]);
     return NextResponse.json({ ok: true, mistakes: mistakes.get(id) ?? [] });

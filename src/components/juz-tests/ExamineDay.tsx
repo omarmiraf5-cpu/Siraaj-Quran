@@ -114,6 +114,7 @@ export function ExamineDay({ role, testHref, heading = true }: { role: "teacher"
                     {tr("Juz {juz}", { juz: t.juz })}
                     {t.teacher_name ? ` · ${tr("Teacher: {name}", { name: t.teacher_name })}` : ""}
                     {t.mistakes ? ` · ${tr("{count} mistake|{count} mistakes", { count: t.mistakes })}` : ""}
+                    {t.score !== null ? ` · ${t.score}/100` : ""}
                   </p>
                   {t.comment && <p className="text-[13px] text-ink-body font-serif italic leading-snug mt-1.5">“{t.comment}”</p>}
                 </div>

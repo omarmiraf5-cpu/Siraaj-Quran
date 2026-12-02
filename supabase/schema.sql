@@ -2627,6 +2627,43 @@ create table if not exists juz_test_mistakes (
 alter table juz_test_mistakes enable row level security;
 create index if not exists idx_juz_test_mistakes_test on juz_test_mistakes(test_id);
 
+-- Asked the way the Dubai International Holy Quran Award asks: questions
+-- drawn across the Juz when the examiner opens the test (kept with it), and
+-- a score out of 100 — memorization 70 (a slip put right at the bell, a
+-- tanbih, −½; a word the examiner gives −1), tajweed 25 (−½ each),
+-- performance and voice 5. The office sets how many questions, how long an
+-- answer runs and the pass mark.
+alter table juz_tests add column if not exists questions   jsonb;
+alter table juz_tests add column if not exists performance numeric(3,1);
+alter table juz_tests add column if not exists score       numeric(4,1);
+
+alter table juz_test_mistakes drop constraint if exists juz_test_mistakes_kind_check;
+alter table juz_test_mistakes add constraint juz_test_mistakes_kind_check
+  check (kind in ('tajweed', 'tanbih', 'memorization'));
+
+alter table schools add column if not exists juz_test_questions    int          not null default 5;
+alter table schools add column if not exists juz_test_answer_pages numeric(2,1) not null default 2;
+alter table schools add column if not exists juz_test_pass_mark    int          not null default 80;
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'juz_tests_performance_range') then
+    alter table juz_tests add constraint juz_tests_performance_range check (performance between 0 and 5);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'juz_tests_score_range') then
+    alter table juz_tests add constraint juz_tests_score_range check (score between 0 and 100);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'schools_juz_test_questions_range') then
+    alter table schools add constraint schools_juz_test_questions_range check (juz_test_questions between 1 and 10);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'schools_juz_test_answer_pages_choice') then
+    alter table schools add constraint schools_juz_test_answer_pages_choice check (juz_test_answer_pages in (0.5, 1, 2));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'schools_juz_test_pass_mark_range') then
+    alter table schools add constraint schools_juz_test_pass_mark_range check (juz_test_pass_mark between 1 and 100);
+  end if;
+end $$;
+
 -- Written by the server alone, after it has checked who is asking; read
 -- by the office and examiners (the whole school), a teacher (their own
 -- students) and a parent (their own children).

@@ -1,5 +1,19 @@
 import { DEMO_STUDENTS, DEMO_TEACHER_NAME, DEMO_TODAY } from "@/data/demo";
 import { readDemoStore, writeDemoStore } from "@/lib/demoStore";
+import {
+  DEFAULT_ANSWER_PAGES,
+  DEFAULT_PASS_MARK,
+  DEFAULT_QUESTIONS,
+  PERFORMANCE_STEPS,
+  drawQuestions,
+  okAnswerPages,
+  okPassMark,
+  okQuestionCount,
+  questionOf,
+  redrawQuestion,
+  scoreOf,
+  type JuzQuestion,
+} from "@/lib/juzQuestions";
 import { addDays } from "@/lib/planDates";
 import { DEFAULT_CALENDAR, isInstructionalDay } from "@/lib/schoolCalendar";
 import {
@@ -58,11 +72,16 @@ interface Row {
   tested_at: string | null;
   cancelled_at: string | null;
   created_at: string;
+  questions?: JuzQuestion[] | null;
+  performance?: number | null;
+  score?: number | null;
 }
 
 interface Store {
   enabled: boolean;
   slots: number;
+  /** How a test is asked, as the office set it (a browser from before these has none). */
+  marking?: { questions: number; pages: number; pass_mark: number };
   examiners: string[];
   overrides: TestDayOverrides;
   tests: Row[];
@@ -196,8 +215,13 @@ function named(s: Store, r: Row): JuzTest {
     teacher_name: teacherOf(r.student_id),
     examiner_name: examiner,
     mistakes: s.mistakes.filter((m) => m.test_id === r.id).length,
+    questions: r.questions ?? null,
+    performance: r.performance ?? null,
+    score: r.score ?? null,
   };
 }
+
+const markingOf = (s: Store) => s.marking ?? { questions: DEFAULT_QUESTIONS, pages: DEFAULT_ANSWER_PAGES, pass_mark: DEFAULT_PASS_MARK };
 
 const json = (body: unknown, status = 200) =>
   Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -329,6 +353,7 @@ export function demoJuzFetch(role: DemoJuzRole) {
         slots: s.slots,
         today: TODAY,
         ready: true,
+        marking: { ready: true, ...markingOf(s) },
         staff: [
           { id: "a1", name: OFFICE_NAME, office: true, examiner: true },
           { id: "t1", name: DEMO_TEACHER_NAME, office: false, examiner: s.examiners.includes("t1") },
@@ -348,6 +373,20 @@ export function demoJuzFetch(role: DemoJuzRole) {
         if (!Number.isInteger(slots) || slots < 1 || slots > 50) return json({ error: "Tests a day is a number from 1 to 50" }, 400);
         s.slots = slots;
       }
+      const m = { ...markingOf(s) };
+      if (body.questions !== undefined) {
+        if (!okQuestionCount(Number(body.questions))) return json({ error: "Questions a test is a number from 1 to 10" }, 400);
+        m.questions = Number(body.questions);
+      }
+      if (body.answer_pages !== undefined) {
+        if (!okAnswerPages(Number(body.answer_pages))) return json({ error: "An answer is half a page, one page or two pages" }, 400);
+        m.pages = Number(body.answer_pages);
+      }
+      if (body.pass_mark !== undefined) {
+        if (!okPassMark(Number(body.pass_mark))) return json({ error: "The pass mark is a number from 1 to 100" }, 400);
+        m.pass_mark = Number(body.pass_mark);
+      }
+      s.marking = m;
       if (body.examiner) {
         const id = String(body.examiner.user_id);
         s.examiners = s.examiners.filter((e) => e !== id);
@@ -368,15 +407,40 @@ export function demoJuzFetch(role: DemoJuzRole) {
       const row = live.find((r) => r.id === one[1]);
       if (!row) return json({ error: "No such test" }, 404);
       const list = () => s.mistakes.filter((m) => m.test_id === row.id).map(({ test_id: _t, ...m }) => m);
-      if (!one[2] && method === "GET") return json({ test: named(s, row), mistakes: list(), examiner, today: TODAY });
+      const m = markingOf(s);
+      if (!one[2] && method === "GET") {
+        // The questions, drawn the first time an examiner opens it on its day.
+        if (examiner && !row.questions && !row.result && row.test_date <= TODAY) {
+          row.questions = drawQuestions(row.juz, m.questions, m.pages);
+          save(s);
+        }
+        return json({ test: named(s, row), mistakes: list(), examiner, today: TODAY, marking: { ready: true, pass_mark: m.pass_mark, questions: m.questions, pages: m.pages } });
+      }
       if (!examiner) return json({ error: "Only examiners can record a result" }, 403);
       if (!one[2] && method === "PATCH") {
         if (row.test_date > TODAY) return json({ error: "This test is booked for a later day" }, 409);
+        if (body.redraw !== undefined) {
+          const n = Number(body.redraw);
+          if (!row.questions?.some((q) => q.n === n)) return json({ error: "No such question" }, 404);
+          if (row.result) return json({ error: "This test has its result: its questions stay as they were asked" }, 409);
+          if (list().some((x) => questionOf(row.questions, x.surah, x.ayah)?.n === n)) {
+            return json({ error: "Mistakes are marked in this question, so it can't be changed" }, 409);
+          }
+          row.questions = redrawQuestion(row.juz, row.questions, n, m.pages);
+          save(s);
+          return json({ ok: true, test: named(s, row) });
+        }
         if ("comment" in body) row.comment = body.comment ? String(body.comment).trim().slice(0, 1000) || null : null;
+        if ("performance" in body) {
+          if (!PERFORMANCE_STEPS.includes(Number(body.performance))) return json({ error: "Performance is marked from 0 to 5" }, 400);
+          row.performance = Number(body.performance);
+        }
         if ("result" in body) {
           row.result = body.result === "pass" ? "pass" : "fail";
           row.examiner = myName;
           row.tested_at = new Date().toISOString();
+          row.performance ??= 5;
+          row.score = scoreOf(list(), row.performance).total;
         }
         save(s);
         return json({ ok: true, test: named(s, row) });
@@ -386,7 +450,7 @@ export function demoJuzFetch(role: DemoJuzRole) {
         const mark = {
           id: `jm-${Date.now()}`,
           test_id: row.id,
-          kind: body.kind === "tajweed" ? ("tajweed" as const) : ("memorization" as const),
+          kind: body.kind === "tajweed" ? ("tajweed" as const) : body.kind === "tanbih" ? ("tanbih" as const) : ("memorization" as const),
           page: Number(body.page),
           surah: Number(body.surah),
           ayah: Number(body.ayah),

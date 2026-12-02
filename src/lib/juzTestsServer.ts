@@ -14,6 +14,16 @@ import {
   type Member,
 } from "@/lib/attendanceServer";
 import { DEFAULT_DAILY_TESTS, type JuzMistake, type JuzTest, type TestDayOverrides } from "@/lib/juzTests";
+import {
+  DEFAULT_ANSWER_PAGES,
+  DEFAULT_PASS_MARK,
+  DEFAULT_QUESTIONS,
+  asQuestions,
+  okAnswerPages,
+  okPassMark,
+  okQuestionCount,
+  type AnswerPages,
+} from "@/lib/juzQuestions";
 
 /**
  * Who is asking about Juz tests, and how their school runs them. Every
@@ -166,12 +176,40 @@ export async function maySee(ctx: JuzContext, studentId: string): Promise<boolea
   return (await childIds(ctx.admin, ctx.me.id)).has(studentId);
 }
 
-const TEST_COLUMNS =
-  "id, student_id, juz, test_date, slot, result, comment, examiner_id, tested_at, cancelled_at, created_at";
+const TEST_COLUMNS_BEFORE = "id, student_id, juz, test_date, slot, result, comment, examiner_id, tested_at, cancelled_at, created_at";
+/** With the questions asked and the marks, from the update that adds them on. */
+const TEST_COLUMNS = `${TEST_COLUMNS_BEFORE}, questions, performance, score`;
 
-type TestRow = Omit<JuzTest, "student_name" | "teacher_name" | "examiner_name" | "mistakes"> & {
+type TestRow = Omit<JuzTest, "student_name" | "teacher_name" | "examiner_name" | "mistakes" | "questions" | "performance" | "score"> & {
   examiner_id: string | null;
+  questions?: unknown;
+  performance?: number | string | null;
+  score?: number | string | null;
 };
+
+type Read<T> = PromiseLike<{ data: T | null; error: { code?: string; message?: string } | null }>;
+
+/** Reads tests with every column, and again without the questions and marks before the update that adds them. */
+async function readTests<T>(run: (columns: string) => Read<T>): Promise<{ data: T | null; error: { code?: string; message?: string } | null }> {
+  const first = await run(TEST_COLUMNS);
+  return first.error?.code === "42703" ? run(TEST_COLUMNS_BEFORE) : first;
+}
+
+const num = (v: unknown) => (v === null || v === undefined || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
+
+/** How the school asks its tests: how many questions, how long an answer, and the pass mark. */
+export async function questionSettings(admin: Db, schoolId: string): Promise<{ ready: boolean; questions: number; pages: AnswerPages; passMark: number }> {
+  const { data, error } = await admin.from("schools").select("juz_test_questions, juz_test_answer_pages, juz_test_pass_mark").eq("id", schoolId).maybeSingle();
+  const n = num(data?.juz_test_questions);
+  const pages = num(data?.juz_test_answer_pages);
+  const pass = num(data?.juz_test_pass_mark);
+  return {
+    ready: !error,
+    questions: okQuestionCount(n) ? n : DEFAULT_QUESTIONS,
+    pages: okAnswerPages(pages) ? pages : DEFAULT_ANSWER_PAGES,
+    passMark: okPassMark(pass) ? pass : DEFAULT_PASS_MARK,
+  };
+}
 
 /** Tests with the names people read them by, and how many mistakes each has. */
 export async function withNames(admin: Db, schoolId: string, rows: TestRow[]): Promise<JuzTest[]> {
@@ -184,24 +222,24 @@ export async function withNames(admin: Db, schoolId: string, rows: TestRow[]): P
   const examinerName = new Map(((examiners ?? []) as Array<{ id: string; full_name: string }>).map((p) => [p.id, p.full_name]));
   const count = new Map<string, number>();
   for (const m of (mistakes ?? []) as Array<{ test_id: string }>) count.set(m.test_id, (count.get(m.test_id) ?? 0) + 1);
-  return rows.map(({ examiner_id, ...r }) => ({
+  return rows.map(({ examiner_id, questions, performance, score, ...r }) => ({
     ...r,
     student_name: students.get(r.student_id)?.name ?? "A student",
     teacher_name: students.get(r.student_id)?.teacher ?? null,
     examiner_name: examiner_id ? examinerName.get(examiner_id) ?? null : null,
     mistakes: count.get(r.id) ?? 0,
+    questions: asQuestions(questions),
+    performance: num(performance),
+    score: num(score),
   }));
 }
 
 /** A school's tests on one day, in their numbered order. */
 export async function testsOnDay(admin: Db, schoolId: string, date: string): Promise<JuzTest[]> {
-  const { data, error } = await admin
-    .from("juz_tests")
-    .select(TEST_COLUMNS)
-    .eq("school_id", schoolId)
-    .eq("test_date", date)
-    .is("cancelled_at", null)
-    .order("slot");
+  const { data, error } = await readTests<TestRow[]>(
+    (columns) =>
+      admin.from("juz_tests").select(columns).eq("school_id", schoolId).eq("test_date", date).is("cancelled_at", null).order("slot") as unknown as Read<TestRow[]>
+  );
   if (error) throw error;
   return withNames(admin, schoolId, (data ?? []) as TestRow[]);
 }
@@ -209,21 +247,20 @@ export async function testsOnDay(admin: Db, schoolId: string, date: string): Pro
 /** Every test of these students since `since` (and all to come), newest day first. */
 export async function testsOf(admin: Db, schoolId: string, studentIds: string[], since?: string): Promise<JuzTest[]> {
   if (studentIds.length === 0) return [];
-  let q = admin
-    .from("juz_tests")
-    .select(TEST_COLUMNS)
-    .eq("school_id", schoolId)
-    .in("student_id", studentIds)
-    .is("cancelled_at", null);
-  if (since) q = q.gte("test_date", since);
-  const { data, error } = await q.order("test_date", { ascending: false }).order("slot");
+  const { data, error } = await readTests<TestRow[]>((columns) => {
+    let q = admin.from("juz_tests").select(columns).eq("school_id", schoolId).in("student_id", studentIds).is("cancelled_at", null);
+    if (since) q = q.gte("test_date", since);
+    return q.order("test_date", { ascending: false }).order("slot") as unknown as Read<TestRow[]>;
+  });
   if (error) throw error;
   return withNames(admin, schoolId, (data ?? []) as TestRow[]);
 }
 
 export async function oneTest(admin: Db, id: string): Promise<(TestRow & { school_id: string }) | null> {
-  const { data } = await admin.from("juz_tests").select(`${TEST_COLUMNS}, school_id`).eq("id", id).maybeSingle();
-  return (data as (TestRow & { school_id: string }) | null) ?? null;
+  const { data } = await readTests<TestRow & { school_id: string }>(
+    (columns) => admin.from("juz_tests").select(`${columns}, school_id`).eq("id", id).maybeSingle() as unknown as Read<TestRow & { school_id: string }>
+  );
+  return data ?? null;
 }
 
 export async function mistakesOf(admin: Db, testIds: string[]): Promise<Map<string, JuzMistake[]>> {

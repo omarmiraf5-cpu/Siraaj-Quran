@@ -6,12 +6,15 @@ import { LoadingNote, SectionCard } from "@/components/portal-ui";
 import { callJuz, useJuzApi } from "@/hooks/useJuzTests";
 import { formatDay } from "@/data/demo";
 import { ErrorNote } from "@/components/juz-tests/shared";
+import { ANSWER_PAGES, MAX_QUESTIONS } from "@/lib/juzQuestions";
 
 interface Settings {
   enabled: boolean;
   slots: number;
   today: string;
   ready: boolean;
+  /** How a test is asked; ready false until the update that adds it. */
+  marking?: { ready: boolean; questions: number; pages: number; pass_mark: number };
   staff: Array<{ id: string; name: string; office: boolean; examiner: boolean }>;
   days: Array<{ date: string; open: boolean; usual: boolean; changed: boolean; weekend: boolean }>;
 }
@@ -27,12 +30,14 @@ export function JuzSettings({ onChange }: { onChange?: () => void }) {
   const [s, setS] = useState<Settings | null>(null);
   const [error, setError] = useState("");
   const [slots, setSlots] = useState("");
+  const [passMark, setPassMark] = useState("");
 
   const load = useCallback(async () => {
     try {
       const r = await callJuz<Settings>(api, "/api/juz-tests/settings");
       setS(r);
       setSlots(String(r.slots));
+      setPassMark(String(r.marking?.pass_mark ?? ""));
       setError("");
     } catch (e) {
       setError(tr((e as Error).message));
@@ -96,6 +101,66 @@ export function JuzSettings({ onChange }: { onChange?: () => void }) {
           </div>
         </div>
       </SectionCard>
+
+      {s.marking && (
+        <SectionCard title={tr("How a test is asked")} note={tr("As at the Dubai International Holy Quran Award")}>
+          {!s.marking.ready ? (
+            <p className="text-[13px] text-ink-muted">{tr("Questions and marks need the Juz test questions update run in Supabase first.")}</p>
+          ) : (
+            <div className="space-y-4">
+              <p className="text-[12px] text-ink-muted">
+                {tr("Each test's questions are drawn across the Juz when the examiner opens it: the examiner reads the opening and the student carries on. Out of 100: memorization 70 (a bell −½, a word given −1), tajweed 25 (−½ each), performance and voice 5.")}
+              </p>
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="block">
+                  <span className="block text-[12px] font-semibold text-ink-muted mb-1.5">{tr("Questions a test")}</span>
+                  <select
+                    value={s.marking.questions}
+                    onChange={(e) => save({ questions: Number(e.target.value) })}
+                    className="min-h-11 bg-surface-card border border-surface-border rounded-xl px-3 py-2.5 text-sm text-ink"
+                  >
+                    {Array.from({ length: MAX_QUESTIONS }, (_, i) => i + 1).map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="block text-[12px] font-semibold text-ink-muted mb-1.5">{tr("Each answer, at most")}</span>
+                  <select
+                    value={s.marking.pages}
+                    onChange={(e) => save({ answer_pages: Number(e.target.value) })}
+                    className="min-h-11 bg-surface-card border border-surface-border rounded-xl px-3 py-2.5 text-sm text-ink"
+                  >
+                    {ANSWER_PAGES.map((p) => (
+                      <option key={p} value={p}>
+                        {p === 0.5 ? tr("Half a page") : p === 1 ? tr("One page") : tr("Two pages")}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="block text-[12px] font-semibold text-ink-muted mb-1.5">{tr("Pass mark (out of 100)")}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={passMark}
+                    onChange={(e) => setPassMark(e.target.value)}
+                    className="w-24 min-h-11 bg-surface-card border border-surface-border rounded-xl px-3 py-2.5 text-sm text-ink"
+                  />
+                </label>
+                {Number(passMark) !== s.marking.pass_mark && (
+                  <button type="button" onClick={() => save({ pass_mark: Number(passMark) })} className="btn btn-primary">
+                    {tr("Save")}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </SectionCard>
+      )}
 
       <SectionCard title={tr("Examiners")} note={tr("{count} examining", { count: s.staff.filter((p) => p.examiner).length })}>
         <p className="text-[12px] text-ink-muted mb-3">{tr("Every teacher hears their own students' tests. Examiners hear every student's, and so can the office.")}</p>

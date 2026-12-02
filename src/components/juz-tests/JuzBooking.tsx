@@ -338,6 +338,7 @@ export function ResultRow({ test, today, api }: { test: JuzTest; today: string; 
           <span className="block text-[12px] text-ink-muted">
             {tr("Juz {juz}", { juz: test.juz })} · {dayName(test.test_date, today)}
             {test.mistakes ? ` · ${tr("{count} mistake|{count} mistakes", { count: test.mistakes })}` : ""}
+            {test.score !== null ? ` · ${test.score}/100` : ""}
           </span>
         </span>
         <StatusPill status={status} />
@@ -353,7 +354,7 @@ export function ResultRow({ test, today, api }: { test: JuzTest; today: string; 
                 {mistakes && mistakes.length ? ` · ${count(mistakes)}` : ""}
               </p>
               {test.comment && <p className="text-[13px] text-ink-body font-serif italic leading-snug">“{test.comment}”</p>}
-              {test.mistakes > 0 && (mistakes ? <MistakeList mistakes={mistakes} /> : <p className="text-[12px] text-ink-muted">{tr("Loading…")}</p>)}
+              {test.mistakes > 0 && (mistakes ? <MistakeList mistakes={mistakes} questions={test.questions} /> : <p className="text-[12px] text-ink-muted">{tr("Loading…")}</p>)}
             </>
           )}
         </div>
