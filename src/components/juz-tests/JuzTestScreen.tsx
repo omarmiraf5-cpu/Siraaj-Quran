@@ -10,6 +10,9 @@ import { getSurahsOnPage } from "@/data/mushaf-index";
 import { MISTAKE_KINDS, juzPages, testStatus, type JuzMistake, type JuzTest, type MistakeKind } from "@/lib/juzTests";
 import { DEDUCT, DEFAULT_PASS_MARK, MARKS, PERFORMANCE_STEPS, questionOf, scoreOf, type JuzQuestion } from "@/lib/juzQuestions";
 import { ErrorNote, MISTAKE_DOT, MistakeList, StatusPill, useDayName, useMistakeCount, useMistakeLabel, useSurahName } from "@/components/juz-tests/shared";
+import { ayahTrack, ayahTrackId, playTracks, stopPlayback, usePlayback, useQaidahReciter } from "@/components/QaidahPlayer";
+import { RECITERS } from "@/lib/recitation";
+import { ringBell } from "@/lib/bell";
 
 const field =
   "w-full bg-surface-card border border-surface-border rounded-xl px-3 py-2.5 text-sm text-ink focus:outline-none focus:border-brand-navy focus:ring-2 focus:ring-brand-gold/35 transition";
@@ -61,6 +64,18 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
   const [pen, setPen] = useState<MistakeKind>("tanbih");
   /** The last word marked by a tap, for Undo. */
   const [lastMark, setLastMark] = useState<JuzMistake | null>(null);
+  /** When the bell was last rung: the line under the pens says what to do next. */
+  const [rang, setRang] = useState(0);
+  // A qari reciting the opening ayah of the question, in the voice chosen
+  // (remembered in this browser, as in the Qa'idah).
+  const [reciter, chooseReciter] = useQaidahReciter();
+  const playback = usePlayback();
+  useEffect(() => () => stopPlayback(), []);
+  useEffect(() => {
+    if (!rang) return;
+    const t = setTimeout(() => setRang(0), 8000);
+    return () => clearTimeout(t);
+  }, [rang]);
 
   const [picked, setPicked] = useState<(WordPlace & { page: number }) | null>(null);
   const [kind, setKind] = useState<MistakeKind>("tanbih");
@@ -148,6 +163,7 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
 
   const toMushaf = () => mushafRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   const ask = (q: JuzQuestion | null) => {
+    stopPlayback();
     setAsking(q?.n ?? null);
     if (q) setPage(q.page);
     toMushaf();
@@ -171,6 +187,7 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
       const r = await callJuz<{ mistakes: JuzMistake[] }>(api, `/api/juz-tests/${id}/mistakes`, "POST", { ...w, page, kind: pen, note: "" });
       setMistakes(r.mistakes);
       setLastMark(r.mistakes.find((m) => wordKey(m) === wordKey(w)) ?? null);
+      setRang(0);
     } catch (e) {
       setError(tr((e as Error).message));
     } finally {
@@ -327,7 +344,25 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
             </div>
           )}
           {canMark && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar" role="radiogroup" aria-label={tr("Mark with")}>
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              <button
+                type="button"
+                onClick={() => {
+                  ringBell();
+                  setPen("tanbih");
+                  setRang(Date.now());
+                }}
+                aria-label={tr("Ring the bell")}
+                className="h-10 sm:h-11 px-3.5 rounded-xl border-2 border-amber-500 bg-amber-400 text-amber-950 text-[13px] font-bold whitespace-nowrap flex-shrink-0 flex items-center gap-1.5 active:scale-95 transition"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+                  <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+                </svg>
+                {tr("Ring")}
+              </button>
+              <span className="w-px h-7 bg-surface-border flex-shrink-0 mx-0.5" aria-hidden />
+              <div className="flex items-center gap-1.5" role="radiogroup" aria-label={tr("Mark with")}>
               {MISTAKE_KINDS.map((k) => (
                 <button
                   key={k}
@@ -341,13 +376,18 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
                   <span className="tabular-nums opacity-90">−{half(DEDUCT[k])}</span>
                 </button>
               ))}
+              </div>
             </div>
           )}
           {canMark && (
             // One line, always there, so the toolbar keeps its height: the last
             // mark with its Undo, or how marking works.
             <p className="min-h-5 flex items-center gap-2 text-[12px] text-ink-muted" aria-live="polite">
-              {lastMark ? (
+              {rang ? (
+                <span className="truncate font-semibold text-amber-800 dark:text-amber-200">
+                  {tr("Bell rung. Tap the word: Tanbih if they put it right, Fath if you give it.")}
+                </span>
+              ) : lastMark ? (
                 <>
                   <span className={`w-2 h-2 rounded-full flex-shrink-0 ${MISTAKE_DOT[lastMark.kind]}`} aria-hidden />
                   <span className="truncate">
@@ -379,6 +419,45 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
               {tr("Change this question")}
             </button>
           )}
+          {(() => {
+            // The opening ayah, recited by a qari, for the student to carry on from.
+            const lesson = `juz-test:${test.id}:${current.n}`;
+            const track = ayahTrackId([current.surah, current.ayah]);
+            const playing = playback.lesson === lesson && playback.track === track;
+            const failed = playback.failed?.lesson === lesson;
+            return (
+              <div className="w-full flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => (playing ? stopPlayback() : playTracks(lesson, [ayahTrack(reciter, [current.surah, current.ayah])]))}
+                  className={`h-10 px-3.5 rounded-xl border-2 text-[13px] font-semibold flex items-center gap-2 transition ${
+                    playing ? "bg-brand-navy border-brand-navy text-white" : "bg-surface-card border-brand-navy/40 text-ink"
+                  } ${playing && playback.loading ? "animate-pulse" : ""}`}
+                >
+                  <span aria-hidden>{playing ? "■" : "▶"}</span>
+                  {playing ? tr("Stop") : tr("Qari recites {where}", { where: `${current.surah}:${current.ayah}` })}
+                </button>
+                <label className="flex items-center gap-1.5 text-[12px] text-ink-muted">
+                  <span className="sr-only">{tr("Reciter")}</span>
+                  <select
+                    value={reciter.id}
+                    onChange={(e) => chooseReciter(e.target.value)}
+                    className="h-10 bg-surface-card border border-surface-border rounded-lg px-2 text-[13px] text-ink"
+                    aria-label={tr("Reciter")}
+                  >
+                    {RECITERS.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <span className="text-[12px] text-ink-muted">
+                  {failed ? tr("The recitation didn't play. Check the internet connection and try again.") : tr("The student carries on from the next ayah.")}
+                </span>
+              </div>
+            );
+          })()}
         </div>
       )}
 

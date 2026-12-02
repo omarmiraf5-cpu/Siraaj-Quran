@@ -20,6 +20,17 @@ interface BookingPage {
 }
 
 type Refusal = { code?: string; name?: string; juz?: number; date?: string; next_date?: string | null };
+type BookingStudent = NonNullable<BookingPage["students"]>[number];
+
+/**
+ * A student's next Juz: the one below the lowest they've passed, the way
+ * hifz goes from 30, skipping any already booked. Null when none is left.
+ */
+export function nextJuzFor(s: Pick<BookingStudent, "passed" | "waiting">): number | null {
+  const blocked = new Set([...s.passed, ...s.waiting.map((w) => w.juz)]);
+  const lowest = s.passed.length ? Math.min(...s.passed) : 31;
+  return [...Array(30)].map((_, i) => lowest - 1 - i).find((j) => j >= 1 && !blocked.has(j)) ?? [...Array(30)].map((_, i) => 30 - i).find((j) => !blocked.has(j)) ?? null;
+}
 
 const field =
   "w-full min-h-11 bg-surface-card border border-surface-border rounded-xl px-3 py-2.5 text-sm text-ink focus:outline-none focus:border-brand-navy focus:ring-2 focus:ring-brand-gold/35 transition";
@@ -60,13 +71,11 @@ export function JuzBooking({ role, examineHref, heading = true }: { role: "teach
   }, [mode, load]);
 
   const student = page?.students?.find((s) => s.id === studentId) ?? null;
-  // Their next Juz: the one below the lowest they've passed, the way hifz goes from 30.
+  const [search, setSearch] = useState("");
+  // Their next Juz, suggested as soon as they're picked.
   useEffect(() => {
     if (!student) return;
-    const blocked = new Set([...student.passed, ...student.waiting.map((w) => w.juz)]);
-    const lowest = student.passed.length ? Math.min(...student.passed) : 31;
-    const guess = [...Array(30)].map((_, i) => lowest - 1 - i).find((j) => j >= 1 && !blocked.has(j));
-    setJuz(guess ?? null);
+    setJuz(nextJuzFor(student));
     setRefusal(null);
   }, [studentId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -104,6 +113,8 @@ export function JuzBooking({ role, examineHref, heading = true }: { role: "teach
       );
       setDate(on);
       setExtra(false);
+      setStudentId("");
+      setSearch("");
       await load();
     } catch (e) {
       setRefusal(explain(((e as { data?: Refusal }).data ?? {}) as Refusal, (e as Error).message));
@@ -159,19 +170,39 @@ export function JuzBooking({ role, examineHref, heading = true }: { role: "teach
               <EmptyNote>{tr("You have no students yet. Once the office puts children in your halaqa, you can book their tests here.")}</EmptyNote>
             ) : (
               <div className="space-y-4">
-                <label className="block">
-                  <span className="block text-[12px] font-semibold text-ink-muted mb-1.5">{tr("Student")}</span>
-                  <select value={studentId} onChange={(e) => setStudentId(e.target.value)} className={field}>
-                    <option value="">{tr("Choose a student…")}</option>
-                    {(page.students ?? []).map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                        {s.halaqa ? ` · ${s.halaqa}` : ""}
-                        {s.passed.length ? ` · ${tr("{count} passed", { count: s.passed.length })}` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                {done && !student && <p className="text-[13px] text-green-700 dark:text-green-300 font-semibold">✓ {done}</p>}
+                {student ? (
+                  <div className="flex items-center gap-3 rounded-xl border-2 border-brand-navy bg-brand-navy/5 dark:bg-brand-gold/10 px-3 py-2.5">
+                    <span className="w-9 h-9 rounded-full bg-brand-navy text-white grid place-items-center text-[13px] font-bold flex-shrink-0">
+                      {student.name
+                        .split(" ")
+                        .map((w) => w[0])
+                        .slice(0, 2)
+                        .join("")}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[15px] font-semibold text-ink truncate">{student.name}</span>
+                      <span className="block text-[12px] text-ink-muted truncate">
+                        {[student.halaqa, student.passed.length ? tr("{count} Juz passed", { count: student.passed.length }) : tr("No Juz passed yet")].filter(Boolean).join(" · ")}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStudentId("");
+                        setRefusal(null);
+                      }}
+                      className="text-[13px] font-semibold underline underline-offset-2 text-ink"
+                    >
+                      {tr("Change")}
+                    </button>
+                  </div>
+                ) : (
+                  <StudentPicker students={page.students ?? []} today={today} search={search} onSearch={setSearch} onPick={(id) => {
+                    setStudentId(id);
+                    setDone("");
+                  }} />
+                )}
 
                 {student && (
                   <div>
@@ -207,11 +238,13 @@ export function JuzBooking({ role, examineHref, heading = true }: { role: "teach
                       })}
                     </div>
                     <p className="text-[11px] text-ink-muted mt-1.5">
+                      {juz !== null && juz === nextJuzFor(student) && <span className="font-semibold text-ink">{tr("Juz {juz} is suggested: the next after what they've passed.", { juz })} </span>}
                       {tr("✓ passed")} · <span className="text-sky-700 dark:text-sky-300">{tr("blue: booked")}</span>
                     </p>
                   </div>
                 )}
 
+                {student && (
                 <div>
                   <span className="block text-[12px] font-semibold text-ink-muted mb-1.5">{tr("Day")}</span>
                   {(page.days ?? []).length === 0 ? (
@@ -244,7 +277,9 @@ export function JuzBooking({ role, examineHref, heading = true }: { role: "teach
                   )}
                 </div>
 
-                {page.office && dayFull && (
+                )}
+
+                {student && page.office && dayFull && (
                   <label className="flex items-center gap-2 text-[13px] text-ink">
                     <input type="checkbox" checked={extra} onChange={(e) => setExtra(e.target.checked)} />
                     {tr("Add an extra test to this full day")}
@@ -261,13 +296,11 @@ export function JuzBooking({ role, examineHref, heading = true }: { role: "teach
                     )}
                   </div>
                 )}
-                {done && <p className="text-[13px] text-green-700 dark:text-green-300 font-semibold">{done}</p>}
-
-                <button type="button" disabled={!student || !juz || !date || busy} onClick={() => book(date)} className="btn btn-primary w-full sm:w-auto">
-                  {student && juz && date
-                    ? tr("Book Juz {juz} for {name}, {day}", { juz, name: student.name.split(" ")[0], day: dayName(date, today) })
-                    : tr("Book the test")}
-                </button>
+                {student && (
+                  <button type="button" disabled={!juz || !date || busy} onClick={() => book(date)} className="btn btn-primary w-full min-h-12 text-[15px]">
+                    {juz && date ? tr("Book Juz {juz} for {name}, {day}", { juz, name: student.name.split(" ")[0], day: dayName(date, today) }) : tr("Book the test")}
+                  </button>
+                )}
               </div>
             )}
           </SectionCard>
@@ -360,5 +393,89 @@ export function ResultRow({ test, today, api }: { test: JuzTest; today: string; 
         </div>
       )}
     </li>
+  );
+}
+
+/**
+ * The teacher's students to book for, to tap rather than find in a menu:
+ * by halaqa, each with the Juz they'd sit next and any test already booked.
+ * A search box once there are more than a handful.
+ */
+function StudentPicker({
+  students,
+  today,
+  search,
+  onSearch,
+  onPick,
+}: {
+  students: BookingStudent[];
+  today: string;
+  search: string;
+  onSearch: (s: string) => void;
+  onPick: (id: string) => void;
+}) {
+  const { tr } = useLanguage();
+  const dayName = useDayName();
+  const q = search.trim().toLowerCase();
+  const shown = students.filter((s) => !q || s.name.toLowerCase().includes(q));
+  const halaqas = [...new Set(shown.map((s) => s.halaqa ?? ""))];
+  return (
+    <div className="space-y-2.5">
+      <span className="block text-[12px] font-semibold text-ink-muted">{tr("Tap the student")}</span>
+      {students.length > 6 && (
+        <input
+          value={search}
+          onChange={(e) => onSearch(e.target.value)}
+          placeholder={tr("Find a student")}
+          className="w-full min-h-11 bg-surface-card border border-surface-border rounded-xl px-3 py-2.5 text-sm text-ink focus:outline-none focus:border-brand-navy focus:ring-2 focus:ring-brand-gold/35 transition"
+        />
+      )}
+      {shown.length === 0 ? (
+        <p className="text-[13px] text-ink-muted">{tr("No student by that name.")}</p>
+      ) : (
+        <div className="space-y-3 max-h-[30rem] overflow-y-auto pe-1">
+          {halaqas.map((h) => (
+            <div key={h || "none"}>
+              {halaqas.length > 1 && <p className="eyebrow mb-1.5">{h || tr("No halaqa")}</p>}
+              <div className="grid sm:grid-cols-2 gap-2">
+                {shown
+                  .filter((s) => (s.halaqa ?? "") === h)
+                  .map((s) => {
+                    const next = nextJuzFor(s);
+                    const waiting = [...s.waiting].sort((a, b) => a.date.localeCompare(b.date))[0];
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => onPick(s.id)}
+                        className="flex items-center gap-3 rounded-xl border border-surface-border bg-surface-card px-3 py-2.5 text-start hover:border-brand-navy active:scale-[0.99] transition"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[14px] font-semibold text-ink truncate">{s.name}</span>
+                          <span className="block text-[12px] truncate">
+                            {waiting ? (
+                              <span className="text-sky-700 dark:text-sky-300">
+                                {tr("Booked: Juz {juz}, {day}", { juz: waiting.juz, day: dayName(waiting.date, today) })}
+                              </span>
+                            ) : (
+                              <span className="text-ink-muted">{s.passed.length ? tr("{count} Juz passed", { count: s.passed.length }) : tr("No Juz passed yet")}</span>
+                            )}
+                          </span>
+                        </span>
+                        {next !== null && (
+                          <span className="text-end flex-shrink-0">
+                            <span className="block text-[10px] uppercase tracking-wide text-ink-muted">{tr("Next")}</span>
+                            <span className="block text-[15px] font-bold text-brand-navy dark:text-brand-gold tabular-nums">{tr("Juz {juz}", { juz: next })}</span>
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
