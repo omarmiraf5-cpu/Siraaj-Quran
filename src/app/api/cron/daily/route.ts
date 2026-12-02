@@ -4,8 +4,9 @@ import { loadSchoolSettings, schoolToday, type Db } from "@/lib/attendanceServer
 import { sendExamReminders } from "@/lib/examsServer";
 
 // Each morning's run (vercel.json schedules it): the reminder to parents
-// three days before an exam. Like the weekly reports, it needs the
-// project's CRON_SECRET, which Vercel sends with the call.
+// as many days before an exam as the office chose (three unless it said
+// otherwise). Like the weekly reports, it needs the project's CRON_SECRET,
+// which Vercel sends with the call.
 
 export const maxDuration = 300;
 

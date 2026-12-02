@@ -11,8 +11,8 @@ import { clock, longDate } from "@/lib/exams";
 
 /**
  * The emails a school sends a child's parents about attendance and exams:
- * marked absent or late, an exam booked (or moved), a reminder three days
- * before, and the result once the office releases it. Sent from MyDiiwaan,
+ * marked absent or late, an exam booked (or moved), a reminder the days
+ * before it the office chose, and the result once the office releases it. Sent from MyDiiwaan,
  * with replies going to the school's office.
  */
 
@@ -125,13 +125,18 @@ export interface ExamEmail {
   examiner: string | null;
 }
 
-export function examBookedMessage(school: string, to: ParentContact, e: ExamEmail, moved: boolean, replyTo?: string): OutgoingEmail {
+/** "three days before", "the day before": when the reminder comes, as the booking email says it. */
+const DAY_WORDS = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen"];
+export const reminderWhen = (days: number) => (days === 1 ? "the day before" : `${DAY_WORDS[days] ?? days} days before`);
+
+/** reminderDays: when the reminder will come, or null if the exam is too close for one. */
+export function examBookedMessage(school: string, to: ParentContact, e: ExamEmail, moved: boolean, replyTo?: string, reminderDays: number | null = 3): OutgoingEmail {
   const greeting = greetingFor(to.name);
   const when = `${longDate(e.date)}${e.time ? ` at ${clock(e.time)}` : ""}`;
   const title = moved ? `${e.child}'s exam has moved` : `${e.child}'s exam is booked`;
   const text = `${e.child}'s exam on Juz ${e.juz} is ${moved ? "now " : ""}on ${when}${e.examiner ? `, with ${e.examiner}` : ""}.`;
   const html = `${b(e.child)}'s exam on ${b(`Juz ${e.juz}`)} is ${moved ? "now " : ""}on ${b(when)}${e.examiner ? `, with ${escapeHtml(e.examiner)}` : ""}.`;
-  const note = "You'll get a reminder three days before. The result comes once the school releases it.";
+  const note = `${reminderDays ? `You'll get a reminder ${reminderWhen(reminderDays)}. ` : ""}The result comes once the school releases it.`;
   return {
     from: EMAIL_FROM,
     to: to.email,

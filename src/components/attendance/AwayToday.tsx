@@ -7,7 +7,8 @@ import { PortalHero } from "@/components/PortalHero";
 import { EmptyNote, LoadingNote, SectionCard } from "@/components/portal-ui";
 import { callOps, useOpsApi } from "@/hooks/useOpsApi";
 import { demoOpsFetch } from "@/lib/demoOps";
-import { KIND_LABEL, REASON_LABEL, reportTimes, type AbsenceReport, type Reason } from "@/lib/absence";
+import { KIND_LABEL, REASON_LABEL, excuses, isAbsence, reportTimes, type AbsenceReport, type Reason } from "@/lib/absence";
+import { formatClock } from "@/lib/attendanceRules";
 
 /** What parents said about a day, by child: for the register's notes. */
 export function useAwayToday(role: "teacher" | "admin", isDemo: boolean, date: string): Map<string, AbsenceReport[]> {
@@ -53,10 +54,26 @@ export function RegisterAwayNotes({ reports }: { reports: AbsenceReport[] }) {
         <p key={r.id} className="text-[12px] text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/40 rounded-xl px-2.5 py-1.5">
           <span className="font-semibold">{tr("Parent reported")}:</span> <ReportSummary r={r} />
           {r.note && <span className="text-amber-700 dark:text-amber-300"> — “{r.note}”</span>}
+          {isAbsence(r.kind) && (
+            <span className="font-semibold"> · {excuses(r) ? tr("Counts as excused") : tr("The office says it isn't excused")}</span>
+          )}
         </p>
       ))}
     </div>
   );
+}
+
+/** Whether a day away is excused: the office's say, or that it counts as excused until the office looks at it. */
+export function ExcusedPill({ r }: { r: Pick<AbsenceReport, "kind" | "excused" | "excused_by_name" | "cancelled_at"> }) {
+  const { tr } = useLanguage();
+  if (!isAbsence(r.kind) || r.cancelled_at) return null;
+  const [text, tone] =
+    r.excused === false
+      ? [tr("Not excused"), "bg-red-50 text-red-800 border-red-200 dark:bg-red-950/30 dark:text-red-200 dark:border-red-800/40"]
+      : r.excused === true
+        ? [tr("Excused by the office"), "bg-green-50 text-green-800 border-green-200 dark:bg-green-950/30 dark:text-green-200 dark:border-green-800/40"]
+        : [tr("Counts as excused"), "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800/40 dark:text-slate-200 dark:border-slate-700"];
+  return <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${tone}`}>{text}</span>;
 }
 
 interface DayMark {
@@ -126,6 +143,21 @@ export function AwayTodayView({ role }: { role: "teacher" | "admin" }) {
     }
   };
 
+  const setExcused = async (id: string, excused: boolean) => {
+    setBusy(id);
+    setError("");
+    try {
+      const { report } = await callOps<{ report: AbsenceReport }>(api, `/api/absence-reports/${id}`, "PATCH", { excused });
+      setReports((all) => (all ?? []).map((r) => (r.id === id ? report : r)));
+      // The register follows: show it as it now stands.
+      if (date) load(date);
+    } catch (e) {
+      setError(tr((e as Error).message));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const go = (n: number) => {
     if (!date) return;
     setReports(null);
@@ -184,16 +216,45 @@ export function AwayTodayView({ role }: { role: "teacher" | "admin" }) {
                       </p>
                       {r.note && <p className="text-[13px] text-ink-muted italic">“{r.note}”</p>}
                       <p className="text-[11px] text-ink-muted">{tr("From {name}", { name: r.reported_by_name ?? tr("a parent") })}</p>
+                      {isAbsence(r.kind) && (
+                        <p className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
+                          <ExcusedPill r={r} />
+                          {r.excused !== null && r.excused_by_name && <span>{tr("By {name}", { name: r.excused_by_name })}</span>}
+                        </p>
+                      )}
                     </div>
-                    {r.seen_at ? (
-                      <span className="text-[12px] font-semibold text-green-700 dark:text-green-300">
-                        ✓ {tr("Seen by {name}", { name: r.seen_by_name ?? "" })}
-                      </span>
-                    ) : (
-                      <button type="button" disabled={busy === r.id} onClick={() => markSeen(r.id)} className="btn btn-primary text-[13px]">
-                        {tr("Mark as seen")}
-                      </button>
-                    )}
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {role === "admin" && isAbsence(r.kind) && (
+                        <div className="inline-flex rounded-xl border border-surface-border overflow-hidden" role="group" aria-label={tr("Is this absence excused?")}>
+                          {([true, false] as const).map((v) => {
+                            const on = v ? r.excused !== false : r.excused === false;
+                            return (
+                              <button
+                                key={String(v)}
+                                type="button"
+                                aria-pressed={on}
+                                disabled={busy === r.id}
+                                onClick={() => setExcused(r.id, v)}
+                                className={`px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+                                  on ? (v ? "bg-green-600 text-white" : "bg-red-600 text-white") : "text-ink-muted hover:text-ink"
+                                }`}
+                              >
+                                {v ? tr("Excused") : tr("Not excused")}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {r.seen_at ? (
+                        <span className="text-[12px] font-semibold text-green-700 dark:text-green-300">
+                          ✓ {tr("Seen by {name}", { name: r.seen_by_name ?? "" })}
+                        </span>
+                      ) : (
+                        <button type="button" disabled={busy === r.id} onClick={() => markSeen(r.id)} className="btn btn-primary text-[13px]">
+                          {tr("Mark as seen")}
+                        </button>
+                      )}
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -224,6 +285,85 @@ export function AwayTodayView({ role }: { role: "teacher" | "admin" }) {
           </SectionCard>
         </>
       )}
+      {role === "admin" && <ReportCutoffSetting />}
+    </div>
+  );
+}
+
+/**
+ * The office's same-day cutoff: after this time parents can't report,
+ * change or cancel anything about today in their portal, and are asked to
+ * call instead. Reports for other days stay open.
+ */
+export function ReportCutoffSetting() {
+  const { tr } = useLanguage();
+  const { mode, api } = useOpsApi("admin");
+  const [saved, setSaved] = useState<string | null | undefined>(undefined);
+  const [time, setTime] = useState("09:00");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (mode === "loading") return;
+    callOps<{ absence_report_cutoff: string | null }>(api, "/api/school-settings")
+      .then((r) => {
+        setSaved(r.absence_report_cutoff ?? null);
+        if (r.absence_report_cutoff) setTime(r.absence_report_cutoff);
+      })
+      .catch(() => setSaved(null));
+  }, [mode, api]);
+  const save = async (value: string | null) => {
+    setBusy(true);
+    setError("");
+    setDone(false);
+    try {
+      const r = await callOps<{ absence_report_cutoff: string | null }>(api, "/api/school-settings", "PATCH", { absence_report_cutoff: value });
+      setSaved(r.absence_report_cutoff ?? null);
+      setDone(true);
+    } catch (e) {
+      setError(tr((e as Error).message));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card-quiet p-4 space-y-3">
+      <div>
+        <p className="font-semibold text-[14px] text-ink">{tr("Same-day cutoff for parents' reports")}</p>
+        <p className="text-[12px] text-ink-muted">
+          {saved === undefined
+            ? "…"
+            : saved
+              ? tr("After {time}, parents can't report, change or cancel an absence for today in their portal: they're asked to call the office.", { time: formatClock(saved) })
+              : tr("No cutoff: parents can report for today at any time.")}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="text-[13px] text-ink-body" htmlFor="report-cutoff">
+          {tr("Reports for today close at")}
+        </label>
+        <input
+          id="report-cutoff"
+          type="time"
+          value={time}
+          onChange={(e) => {
+            setTime(e.target.value);
+            setDone(false);
+          }}
+          className="bg-surface-card border border-surface-border rounded-xl px-3 py-2 text-[14px] text-ink focus:outline-none focus:border-brand-navy focus:ring-2 focus:ring-brand-gold/35"
+          dir="ltr"
+        />
+        <button type="button" disabled={busy || saved === undefined || !time || time === saved} onClick={() => save(time)} className="btn btn-primary text-[13px]">
+          {tr("Save")}
+        </button>
+        {saved && (
+          <button type="button" disabled={busy} onClick={() => save(null)} className="btn btn-secondary text-[13px]">
+            {tr("No cutoff")}
+          </button>
+        )}
+        {done && <span className="text-[12px] font-semibold text-green-700 dark:text-green-300">✓ {tr("Saved")}</span>}
+      </div>
+      {error && <p className="text-[12px] text-red-700 dark:text-red-300">{error}</p>}
     </div>
   );
 }

@@ -19,6 +19,7 @@ import {
   type NewNotification,
 } from "@/lib/attendanceServer";
 import { cleanDetail, type MarkDetail } from "@/lib/absence";
+import { excusedOn } from "@/lib/absenceServer";
 import { auditMany } from "@/lib/audit";
 import { attendanceMessage, officeEmail, parentContacts, sendAll } from "@/lib/schoolEmails";
 
@@ -88,6 +89,11 @@ export async function POST(req: NextRequest) {
       : { data: [] };
     const before = new Map(((beforeRows ?? []) as Array<{ student_id: string; status: string }>).map((r) => [r.student_id, r.status]));
 
+    // A child whose parent reported them away all day counts as excused,
+    // unless the office has said that absence isn't excused.
+    const reported = await excusedOn(service, me.school_id, entries.filter(([, s]) => s === "absent").map(([id]) => id), date);
+    for (const e of entries) if (e[1] === "absent" && reported.has(e[0])) e[1] = "excused";
+
     // Marks are replaced rather than upserted: class_id is null on every row
     // here, and Postgres never treats two nulls as equal, so an upsert would
     // pile up duplicates on every re-save.
@@ -152,7 +158,7 @@ export async function POST(req: NextRequest) {
     // Newly absent or late, today: their parents get an email, where the school has them on.
     const fresh = entries.filter(([id, s]) => (s === "absent" || s === "late") && before.get(id) !== s);
     const emailed = fresh.length ? await emailParents(service, me, fresh, names, date, detailOf) : 0;
-    return NextResponse.json({ ok: true, saved: entries.length, alerts, emailed });
+    return NextResponse.json({ ok: true, saved: entries.length, alerts, emailed, excused_by_report: [...reported] });
   } catch (error) {
     console.error("Attendance: could not save the register", error);
     return NextResponse.json({ error: "Could not save the register — please try again" }, { status: 500 });

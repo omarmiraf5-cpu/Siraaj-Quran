@@ -2724,6 +2724,22 @@ create table if not exists absence_reports (
 alter table absence_reports enable row level security;
 create index if not exists idx_absence_reports_school_dates on absence_reports(school_id, start_date, end_date);
 create index if not exists idx_absence_reports_student on absence_reports(student_id);
+-- The office's say on a reported day away: null until it looks (the absence
+-- still counts as excused in the register), then excused or not excused.
+alter table absence_reports add column if not exists excused    boolean;
+alter table absence_reports add column if not exists excused_by uuid references profiles(id) on delete set null;
+alter table absence_reports add column if not exists excused_at timestamptz;
+-- After this time on the school clock, parents can't report, change or
+-- cancel anything about today in their portal; null: no cutoff.
+alter table schools add column if not exists absence_report_cutoff time;
+-- How many days before an exam parents get its reminder.
+alter table schools add column if not exists exam_reminder_days int not null default 3;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'schools_exam_reminder_days_range') then
+    alter table schools add constraint schools_exam_reminder_days_range check (exam_reminder_days between 1 and 14);
+  end if;
+end $$;
 
 -- Exams, four times a year: the office opens a period, each teacher picks
 -- the Juz for their students, the office gives each a date, time and

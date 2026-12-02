@@ -88,10 +88,12 @@ export function TeacherExams() {
                 exams={data.exams}
                 passMark={pm}
                 busy={busy}
+                limit={data.limit_to_passed === true}
+                passed={data.passed}
                 canRemove={(e) => !e.exam_date && e.score === null && !e.absent}
-                onAdd={async (picks) => {
+                onAdd={async (picks, override) => {
                   setBusy(true);
-                  await act({ action: "choose", period_id: period.id, picks });
+                  await act({ action: "choose", period_id: period.id, picks, override });
                   setBusy(false);
                 }}
                 onRemove={async (e) => {

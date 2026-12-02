@@ -13,6 +13,7 @@ import {
   bookingWords,
   logChanges,
   notEnabled,
+  passedJuz,
   sendBookingEmails,
   sendResultEmails,
   staffOf,
@@ -112,6 +113,8 @@ export async function GET(req: NextRequest) {
   if (period && req.nextUrl.searchParams.get("cards") === "1") {
     attendance = Object.fromEntries(await attendanceCounts(admin, me.school_id, [...new Set(rows.map((r) => r.student_id))], period.starts_on, period.ends_on));
   }
+  // The Juz each student has passed, which the chooser keeps to.
+  const juz = await passedJuz(admin, me.school_id, students.map((s) => s.id));
   return NextResponse.json({
     ...base,
     periods,
@@ -119,6 +122,8 @@ export async function GET(req: NextRequest) {
     exams: asExams(rows, info, people),
     students,
     examiners: staff,
+    limit_to_passed: juz.limit,
+    passed: Object.fromEntries([...juz.passed].map(([id, set]) => [id, [...set].sort((a, b) => b - a)])),
     ...(attendance ? { attendance } : {}),
   });
 }
@@ -239,6 +244,14 @@ async function choose(ctx: OpsContext, body: Record<string, unknown>) {
     if (!clean.some((c) => c.student_id === student_id && c.juz === juz)) clean.push({ student_id, juz });
   }
   const ids = [...new Set(clean.map((c) => c.student_id))];
+  // A Juz the student hasn't passed in a Juz test needs the teacher to say
+  // so: "override" on the request.
+  const juz = await passedJuz(admin, me.school_id, ids);
+  const unpassed = juz.limit ? clean.filter((c) => !juz.passed.get(c.student_id)?.has(c.juz)) : [];
+  if (unpassed.length && body.override !== true) {
+    return NextResponse.json({ error: "Some of those students haven't passed that Juz in a Juz test yet", code: "not_passed", not_passed: unpassed }, { status: 409 });
+  }
+  const early = new Set(unpassed.map((c) => `${c.student_id}:${c.juz}`));
   const { data: atSchool } = await admin.from("students").select("id").eq("school_id", me.school_id).in("id", ids);
   const here = new Set(((atSchool ?? []) as Array<{ id: string }>).map((s) => s.id));
   const { data: have, error } = await admin
@@ -255,13 +268,24 @@ async function choose(ctx: OpsContext, body: Record<string, unknown>) {
   const { data: made, error: insertError } = await admin
     .from("exams")
     .insert(fresh.map((c) => ({ ...c, school_id: me.school_id, period_id: period.id, chosen_by: me.id })))
-    .select("id, juz");
+    .select("id, juz, student_id");
   if (insertError) {
     if (insertError.code === "23505") return bad("One of those was chosen at the same moment by someone else. Refresh and try again.", 409);
     throw insertError;
   }
-  await logChanges(ctx, ((made ?? []) as Array<{ id: string; juz: number }>).map((m) => ({ exam_id: m.id, change: `Juz ${m.juz} chosen` })));
-  return NextResponse.json({ added: made?.length ?? 0 });
+  const madeRows = (made ?? []) as Array<{ id: string; juz: number; student_id: string }>;
+  const isEarly = (m: { student_id: string; juz: number }) => early.has(`${m.student_id}:${m.juz}`);
+  await logChanges(ctx, madeRows.map((m) => ({ exam_id: m.id, change: `Juz ${m.juz} chosen${isEarly(m) ? " (not yet passed in a Juz test)" : ""}` })));
+  const overrides = madeRows.filter(isEarly);
+  if (overrides.length) {
+    const names = await namesOf(ctx, [...new Set(overrides.map((m) => m.student_id))]);
+    await auditMany(
+      admin,
+      me,
+      overrides.map((m) => ({ action: "exam.juz_override", subject: names.get(m.student_id)?.name ?? null, summary: `Juz ${m.juz} chosen for the exam before passing it in a Juz test` }))
+    );
+  }
+  return NextResponse.json({ added: madeRows.length });
 }
 
 /* ── The office books a date, time and examiner ── */

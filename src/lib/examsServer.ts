@@ -3,14 +3,14 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { notify, shortDate, type Db, type NewNotification } from "@/lib/attendanceServer";
 import { hhmm } from "@/lib/absence";
-import type { Exam, ExamPeriod } from "@/lib/exams";
+import { DEFAULT_REMINDER_DAYS, okReminderDays, type Exam, type ExamPeriod } from "@/lib/exams";
 import type { StudentInfo } from "@/lib/juzTestsServer";
 import type { OpsContext } from "@/lib/opsServer";
 import { examBookedMessage, examReminderMessage, examResultMessage, officeEmail, parentContacts, sendAll } from "@/lib/schoolEmails";
 
 /**
  * Quarterly exams on the server: reading them with names, the change log,
- * and the emails to parents (booked or moved, three days before, the
+ * and the emails to parents (booked or moved, the days before the office chose, the
  * result once released). Each email is claimed in the exam's own row
  * before it goes, so it goes once however often a page is saved.
  */
@@ -159,7 +159,11 @@ export async function sendBookingEmails(ctx: OpsContext, rows: ExamRow[], info: 
           body: `Juz ${row.juz}: ${shortDate(row.exam_date!)} at ${hhmm(row.exam_time)}${examiner ? ` with ${examiner}` : ""}.`,
           dedupe_key: `exam:booked:${row.id}:${bookingKey(row)}`,
         });
-        return examBookedMessage(ctx.school.name, p, { child, juz: row.juz, date: row.exam_date!, time: hhmm(row.exam_time), examiner }, moved, replyTo);
+        // The reminder comes that many days before, or the day after the
+        // booking if that's later than the reminder day.
+        const days = ctx.school.exam_reminder_days;
+        const reminded = row.exam_date! >= addDays(ctx.today, days) ? days : null;
+        return examBookedMessage(ctx.school.name, p, { child, juz: row.juz, date: row.exam_date!, time: hhmm(row.exam_time), examiner }, moved, replyTo, reminded);
       });
     });
     await notify(ctx.admin, notices);
@@ -231,8 +235,9 @@ const addDays = (iso: string, n: number) => {
 };
 
 /**
- * The daily run: a reminder to the parents of every exam three days away
- * (or two, if a day's run was missed), at every school with exams on.
+ * The daily run: a reminder to the parents of every exam as many days away
+ * as the school's office chose (or a day fewer, if a day's run was
+ * missed), at every school with exams on.
  * `todayOf` gives each school's own date.
  */
 export async function sendExamReminders(admin: Db, todayOf: (schoolId: string) => Promise<string>): Promise<{ schools: number; sent: number }> {
@@ -240,8 +245,8 @@ export async function sendExamReminders(admin: Db, todayOf: (schoolId: string) =
   const { data, error } = await admin
     .from("exams")
     .select(EXAM_COLUMNS)
-    .gte("exam_date", addDays(utc, 1))
-    .lte("exam_date", addDays(utc, 4))
+    .gte("exam_date", addDays(utc, 0))
+    .lte("exam_date", addDays(utc, 16))
     .is("cancelled_at", null)
     .is("score", null)
     .eq("absent", false)
@@ -257,8 +262,15 @@ export async function sendExamReminders(admin: Db, todayOf: (schoolId: string) =
   for (const [schoolId, rows] of bySchool) {
     const { data: school } = await admin.from("schools").select("name, email, exams_enabled").eq("id", schoolId).maybeSingle();
     if (school?.exams_enabled !== true) continue;
+    // How far ahead the office wants it (before the update that adds the
+    // setting: three days).
+    const { data: setting, error: settingError } = await admin.from("schools").select("exam_reminder_days").eq("id", schoolId).maybeSingle();
+    const days = !settingError && okReminderDays(setting?.exam_reminder_days) ? (setting!.exam_reminder_days as number) : DEFAULT_REMINDER_DAYS;
     const today = await todayOf(schoolId);
-    const due = rows.filter((r) => r.reminder_sent_for !== r.exam_date && (r.exam_date === addDays(today, 3) || r.exam_date === addDays(today, 2)));
+    // On the day, or the day after if that morning's run was missed — never on the exam day itself.
+    const due = rows.filter(
+      (r) => r.reminder_sent_for !== r.exam_date && r.exam_date! > today && r.exam_date! <= addDays(today, days) && r.exam_date! >= addDays(today, days - 1)
+    );
     const claimed: ExamRow[] = [];
     for (const r of due) {
       let q = admin.from("exams").update({ reminder_sent_for: r.exam_date }).eq("id", r.id);
@@ -301,4 +313,33 @@ export async function sendExamReminders(admin: Db, todayOf: (schoolId: string) =
     sent += (await sendAll("Exam reminders", emails)).sent;
   }
   return { schools: bySchool.size, sent };
+}
+
+/**
+ * The Juz each of these students has passed in a Juz test, for choosing
+ * their exam Juz. `limit` says whether the choice keeps to them: where the
+ * school has Juz tests on and has heard at least one pass. A school that
+ * doesn't use Juz tests chooses freely, as before.
+ */
+export async function passedJuz(admin: Db, schoolId: string, studentIds: string[]): Promise<{ limit: boolean; passed: Map<string, Set<number>> }> {
+  const passed = new Map<string, Set<number>>();
+  const [{ data: school, error: schoolError }, { count }] = await Promise.all([
+    admin.from("schools").select("juz_tests_enabled").eq("id", schoolId).maybeSingle(),
+    admin.from("juz_tests").select("id", { count: "exact", head: true }).eq("school_id", schoolId).eq("result", "pass").is("cancelled_at", null),
+  ]);
+  const limit = !schoolError && school?.juz_tests_enabled === true && (count ?? 0) > 0;
+  if (!limit || studentIds.length === 0) return { limit, passed };
+  for (let i = 0; i < studentIds.length; i += 300) {
+    const { data } = await admin
+      .from("juz_tests")
+      .select("student_id, juz")
+      .eq("school_id", schoolId)
+      .eq("result", "pass")
+      .is("cancelled_at", null)
+      .in("student_id", studentIds.slice(i, i + 300));
+    for (const r of (data ?? []) as Array<{ student_id: string; juz: number }>) {
+      passed.set(r.student_id, (passed.get(r.student_id) ?? new Set()).add(r.juz));
+    }
+  }
+  return { limit, passed };
 }

@@ -1,5 +1,6 @@
 import { DEMO_ATTENDANCE, DEMO_STUDENTS, DEMO_TEACHER_NAME } from "@/data/demo";
 import { readDemoStore, writeDemoStore } from "@/lib/demoStore";
+import { demoPassedJuz } from "@/lib/demoJuzTests";
 import { examStatus, needsMakeup, type Exam, type ExamChange, type ExamPeriod } from "@/lib/exams";
 import { DEMO_OFFICE_NAME, DEMO_OPS_TODAY, DEMO_PARENT_CHILDREN, actorName, demoAudit, json, loadOps, saveOps, type DemoOpsRole } from "@/lib/demoOps";
 
@@ -159,6 +160,7 @@ export async function demoExamsRoute(role: DemoOpsRole, path: string, method: st
         attendance: Object.fromEntries(periods.map((p) => [p.id, counts(DEMO_PARENT_CHILDREN, p.starts_on, p.ends_on)])),
       });
     }
+    const passed = demoPassedJuz();
     const wanted = url.searchParams.get("period");
     const period = periods.find((p) => p.id === wanted) ?? periods.find((p) => p.starts_on <= T && p.ends_on >= T) ?? periods[0] ?? null;
     const exams = period ? s.exams.filter((e) => e.period_id === period.id).map(named) : [];
@@ -169,6 +171,8 @@ export async function demoExamsRoute(role: DemoOpsRole, path: string, method: st
       exams,
       students: DEMO_STUDENTS.map((x) => ({ id: x.id, name: x.name, halaqa: x.halaqa, teacher: DEMO_TEACHER_NAME })),
       examiners: STAFF,
+      limit_to_passed: passed !== null,
+      passed: passed ?? {},
       ...(period && url.searchParams.get("cards") === "1" ? { attendance: counts(DEMO_STUDENTS.map((x) => x.id), period.starts_on, period.ends_on) } : {}),
     });
   }
@@ -215,12 +219,19 @@ export async function demoExamsRoute(role: DemoOpsRole, path: string, method: st
 
   if (action === "choose") {
     const picks = (Array.isArray(body.picks) ? body.picks : []) as Array<{ student_id: string; juz: number }>;
+    const passed = demoPassedJuz();
+    const early = (p: { student_id: string; juz: number }) => passed !== null && !(passed[p.student_id] ?? []).includes(Number(p.juz));
+    const unpassed = picks.filter(early);
+    if (unpassed.length && body.override !== true) {
+      return json({ error: "Some of those students haven't passed that Juz in a Juz test yet", code: "not_passed", not_passed: unpassed }, 409);
+    }
     let added = 0;
     for (const p of picks) {
       if (s.exams.some((e) => e.period_id === body.period_id && e.student_id === p.student_id && e.juz === Number(p.juz) && !e.cancelled_at && !e.makeup_of)) continue;
       const id = `dx${Date.now()}${added}`;
       s.exams.push(row(id, String(body.period_id), p.student_id, Number(p.juz), { created_at: new Date().toISOString() }));
-      log(s, id, `Juz ${p.juz} chosen`, who);
+      log(s, id, `Juz ${p.juz} chosen${early(p) ? " (not yet passed in a Juz test)" : ""}`, who);
+      if (early(p)) demoAudit(ops, who, "exam.juz_override", student(p.student_id)?.name ?? null, `Juz ${p.juz} chosen for the exam before passing it in a Juz test`);
       added++;
     }
     return done({ added });

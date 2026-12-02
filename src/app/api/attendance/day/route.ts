@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import type { Db } from "@/lib/attendanceServer";
 import { ISO_DATE, covers, hhmm, type Reason } from "@/lib/absence";
-import { asReports, REPORT_COLUMNS, type ReportRow } from "@/lib/absenceServer";
+import { asReports, readReports, type ReportRow } from "@/lib/absenceServer";
 import { bad, isError, namesOf, needsUpdate, opsContext, visibleStudentIds } from "@/lib/opsServer";
 
 /**
@@ -34,12 +34,13 @@ export async function GET(req: NextRequest) {
   const seen = await visibleStudentIds(ctx);
   if (seen !== "all" && seen.size === 0) return NextResponse.json({ today, date, reports: [], marks: [] });
 
-  let reportsQ = admin.from("absence_reports").select(REPORT_COLUMNS).eq("school_id", me.school_id).lte("start_date", date).gte("end_date", date).is("cancelled_at", null);
+  const reportsQ = readReports<ReportRow[]>((columns) => {
+    let q = admin.from("absence_reports").select(columns).eq("school_id", me.school_id).lte("start_date", date).gte("end_date", date).is("cancelled_at", null);
+    if (seen !== "all") q = q.in("student_id", [...seen]);
+    return q as unknown as PromiseLike<{ data: ReportRow[] | null; error: { code?: string } | null }>;
+  });
   let marksQ = admin.from("attendance").select("student_id, status, arrived_at, late_reason, left_at, left_reason").eq("school_id", me.school_id).eq("class_date", date);
-  if (seen !== "all") {
-    reportsQ = reportsQ.in("student_id", [...seen]);
-    marksQ = marksQ.in("student_id", [...seen]);
-  }
+  if (seen !== "all") marksQ = marksQ.in("student_id", [...seen]);
   const [reports, marks] = await Promise.all([reportsQ, marksQ]);
   let markRows = (marks.data ?? []) as Array<Omit<DayMark, "student_name" | "halaqa" | "teacher">>;
   if (needsUpdate(marks.error)) {
@@ -49,7 +50,7 @@ export async function GET(req: NextRequest) {
     const { data } = await plain;
     markRows = ((data ?? []) as Array<{ student_id: string; status: DayMark["status"] }>).map((m) => ({ ...m, arrived_at: null, late_reason: null, left_at: null, left_reason: null }));
   }
-  const reportRows = needsUpdate(reports.error) ? [] : ((reports.data ?? []) as ReportRow[]);
+  const reportRows = needsUpdate(reports.error) ? [] : reports.data ?? [];
   const away = markRows.filter((m) => m.status !== "present" || m.left_at);
   const info = await namesOf(ctx, [...new Set([...reportRows.map((r) => r.student_id), ...away.map((m) => m.student_id)])]);
   return NextResponse.json({

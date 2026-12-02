@@ -52,6 +52,10 @@ export interface AbsenceReport {
   reported_by_name: string | null;
   seen_at: string | null;
   seen_by_name: string | null;
+  /** The office's say: true excused, false not excused, null not looked at (an absence still counts as excused). */
+  excused: boolean | null;
+  excused_by_name: string | null;
+  excused_at: string | null;
   cancelled_at: string | null;
   created_at: string;
   updated_at: string;
@@ -120,6 +124,22 @@ export function checkReport(raw: Record<string, unknown>, today: string): { ok: 
 /** Whether a report is about this day. */
 export const covers = (r: Pick<AbsenceReport, "start_date" | "end_date" | "cancelled_at">, date: string) =>
   !r.cancelled_at && r.start_date <= date && date <= r.end_date;
+
+/** Away the whole day (or days), as opposed to arriving late or leaving early. */
+export const isAbsence = (kind: ReportKind) => kind === "full_day" || kind === "multi_day";
+
+/**
+ * Whether a report makes its days' absence count as excused in the
+ * register: an absence a parent reported does, unless the office has said
+ * it isn't excused.
+ */
+export const excuses = (r: Pick<AbsenceReport, "kind" | "excused" | "cancelled_at">) => !r.cancelled_at && isAbsence(r.kind) && r.excused !== false;
+
+/** Whether it's past the office's same-day cutoff ("HH:MM" on the school clock); no cutoff, never. */
+export const pastCutoff = (cutoff: string | null | undefined, now: string) => Boolean(cutoff) && now >= cutoff!.slice(0, 5);
+
+/** Whether a report's days take in today. */
+export const takesInToday = (r: { start_date: string; end_date: string }, today: string) => r.start_date <= today && today <= r.end_date;
 
 /** A parent can change or cancel a report until its last day is over. */
 export const stillOpen = (r: Pick<AbsenceReport, "end_date" | "cancelled_at">, today: string) => !r.cancelled_at && r.end_date >= today;

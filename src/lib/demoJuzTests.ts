@@ -165,6 +165,15 @@ function seed(): Store {
 function load(): Store {
   return readDemoStore<Store>(KEY, seed());
 }
+
+/** The Juz each sample student has passed in a Juz test, for the exam chooser; null when the sample school has Juz tests off. */
+export function demoPassedJuz(): Record<string, number[]> | null {
+  const s = load();
+  if (!s.enabled) return null;
+  const out: Record<string, number[]> = {};
+  for (const t of s.tests) if (t.result === "pass" && !t.cancelled_at) out[t.student_id] = [...(out[t.student_id] ?? []), t.juz].sort((a, b) => b - a);
+  return out;
+}
 function save(s: Store) {
   writeDemoStore(KEY, s);
 }

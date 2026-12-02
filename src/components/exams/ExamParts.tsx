@@ -25,6 +25,10 @@ export interface StaffExamsData {
   students: CardStudent[];
   examiners: Array<{ id: string; name: string; role: "admin" | "teacher" }>;
   attendance?: Record<string, Counts>;
+  /** Whether the Juz chosen keep to ones the student has passed in a Juz test (a teacher can still override). */
+  limit_to_passed?: boolean;
+  /** The Juz each student has passed in a Juz test. */
+  passed?: Record<string, number[]>;
 }
 
 /** One period's exams for the office or a teacher, reloaded after each change. */
@@ -137,7 +141,9 @@ export function PeriodPicker({ periods, value, onChange }: { periods: ExamPeriod
 
 /**
  * The Juz each student sits this period: a chip for each (× takes off one
- * not yet booked), and a picker to add one. By halaqa.
+ * not yet booked), and a picker to add one. By halaqa. Where the school
+ * hears Juz tests, the picker leads with the Juz each student has passed;
+ * one not passed yet takes the teacher's say-so.
  */
 export function JuzChooser({
   students,
@@ -147,14 +153,20 @@ export function JuzChooser({
   onAdd,
   onRemove,
   busy,
+  limit = false,
+  passed = {},
 }: {
   students: CardStudent[];
   exams: Exam[];
   passMark: number;
   canRemove: (e: Exam) => boolean;
-  onAdd: (picks: Array<{ student_id: string; juz: number }>) => void;
+  /** override: the teacher chose a Juz the student hasn't passed yet, knowingly. */
+  onAdd: (picks: Array<{ student_id: string; juz: number }>, override: boolean) => void;
   onRemove: (e: Exam) => void;
   busy: boolean;
+  /** Keep to the Juz each student has passed in a Juz test, unless the teacher says otherwise. */
+  limit?: boolean;
+  passed?: Record<string, number[]>;
 }) {
   const { tr } = useLanguage();
   const [search, setSearch] = useState("");
@@ -167,6 +179,19 @@ export function JuzChooser({
     return [...m.entries()];
   }, [shown, tr]);
   const none = students.filter((s) => !live.some((e) => e.student_id === s.id)).length;
+  const hasPassed = (studentId: string, juz: number) => !limit || (passed[studentId] ?? []).includes(juz);
+
+  const pickOne = (s: CardStudent, juz: number) => {
+    if (hasPassed(s.id, juz)) return onAdd([{ student_id: s.id, juz }], false);
+    if (window.confirm(tr("{name} hasn't passed Juz {n} in a Juz test yet. Choose it for the exam anyway?", { name: s.name, n: juz }))) {
+      onAdd([{ student_id: s.id, juz }], true);
+    }
+  };
+  const juzOption = (n: number) => (
+    <option key={n} value={n}>
+      {tr("Juz {n}", { n })}
+    </option>
+  );
 
   if (students.length === 0) return <EmptyNote>{tr("No students to choose for.")}</EmptyNote>;
   return (
@@ -177,81 +202,137 @@ export function JuzChooser({
           {none === 0 ? tr("Every student has a Juz chosen") : none === 1 ? tr("1 student has no Juz chosen yet") : tr("{count} students have no Juz chosen yet", { count: none })}
         </span>
       </div>
-      {groups.map(([halaqa, list]) => (
-        <div key={halaqa}>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-            <p className="eyebrow">{halaqa}</p>
-            {bulk?.halaqa === halaqa ? (
-              <span className="flex items-center gap-2 text-[12px]">
-                {tr("Same Juz for everyone with none:")}
-                <select value={bulk.juz} onChange={(e) => setBulk({ halaqa, juz: e.target.value })} className={small}>
-                  <option value="">—</option>
-                  {JUZ_NUMBERS.map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={!bulk.juz || busy}
-                  onClick={() => {
-                    onAdd(list.filter((s) => !live.some((e) => e.student_id === s.id)).map((s) => ({ student_id: s.id, juz: Number(bulk.juz) })));
-                    setBulk(null);
-                  }}
-                  className="btn btn-primary text-[12px]"
-                >
-                  {tr("Add")}
-                </button>
-                <button type="button" onClick={() => setBulk(null)} className="underline">
-                  {tr("Cancel")}
-                </button>
-              </span>
-            ) : (
-              <button type="button" onClick={() => setBulk({ halaqa, juz: "" })} className="text-[12px] font-semibold underline underline-offset-2">
-                {tr("Same Juz for the halaqa")}
-              </button>
-            )}
-          </div>
-          <ul className="divide-y divide-surface-border">
-            {list.map((s) => {
-              const mine = live.filter((e) => e.student_id === s.id).sort((a, b) => a.juz - b.juz);
-              return (
-                <li key={s.id} className="py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5" data-student={s.name}>
-                  <span className="font-semibold text-[14px] text-ink min-w-[10rem] flex-1">{s.name}</span>
-                  <span className="flex flex-wrap items-center gap-1.5">
-                    {mine.map((e) => (
-                      <span key={e.id} className="inline-flex items-center gap-1 rounded-full border border-surface-border px-2.5 py-1 text-[12px]">
-                        {tr("Juz {n}", { n: e.juz })}
-                        {examStatus(e, passMark) !== "to_schedule" && <span className="text-ink-muted">· {tr(STATUS_LABEL[examStatus(e, passMark)])}</span>}
-                        {canRemove(e) && (
-                          <button type="button" disabled={busy} aria-label={tr("Remove")} onClick={() => onRemove(e)} className="text-ink-muted hover:text-red-700 ms-0.5">
-                            ×
-                          </button>
-                        )}
-                      </span>
+      {limit && (
+        <p className="text-[12px] text-ink-muted">
+          {tr("Each student's list starts with the Juz they've passed in a Juz test. To choose one they haven't passed yet, pick it under “Not passed yet” and confirm.")}
+        </p>
+      )}
+      {groups.map(([halaqa, list]) => {
+        const waiting = list.filter((s) => !live.some((e) => e.student_id === s.id));
+        const juz = bulk?.halaqa === halaqa && bulk.juz ? Number(bulk.juz) : null;
+        const ready = juz ? waiting.filter((s) => hasPassed(s.id, juz)) : [];
+        const notYet = juz ? waiting.filter((s) => !hasPassed(s.id, juz)) : [];
+        return (
+          <div key={halaqa}>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <p className="eyebrow">{halaqa}</p>
+              {bulk?.halaqa === halaqa ? (
+                <span className="flex flex-wrap items-center gap-2 text-[12px]">
+                  {tr("Same Juz for everyone with none:")}
+                  <select value={bulk.juz} onChange={(e) => setBulk({ halaqa, juz: e.target.value })} className={small}>
+                    <option value="">—</option>
+                    {JUZ_NUMBERS.map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
                     ))}
-                    <select
-                      value=""
-                      disabled={busy}
-                      aria-label={tr("Add a Juz for {name}", { name: s.name })}
-                      onChange={(e) => e.target.value && onAdd([{ student_id: s.id, juz: Number(e.target.value) }])}
-                      className={small}
+                  </select>
+                  {juz && notYet.length > 0 ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy || ready.length === 0}
+                        onClick={() => {
+                          onAdd(ready.map((s) => ({ student_id: s.id, juz })), false);
+                          setBulk(null);
+                        }}
+                        className="btn btn-primary text-[12px]"
+                      >
+                        {ready.length === 1 ? tr("Add for the 1 who passed it") : tr("Add for the {count} who passed it", { count: ready.length })}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          if (!window.confirm(tr("{count} of them haven't passed Juz {n} in a Juz test yet. Choose it for them too?", { count: notYet.length, n: juz }))) return;
+                          onAdd(waiting.map((s) => ({ student_id: s.id, juz })), true);
+                          setBulk(null);
+                        }}
+                        className="btn btn-secondary text-[12px]"
+                      >
+                        {tr("Add for all {count}", { count: waiting.length })}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!juz || busy || waiting.length === 0}
+                      onClick={() => {
+                        if (!juz) return;
+                        onAdd(waiting.map((s) => ({ student_id: s.id, juz })), false);
+                        setBulk(null);
+                      }}
+                      className="btn btn-primary text-[12px]"
                     >
-                      <option value="">{tr("+ Juz")}</option>
-                      {JUZ_NUMBERS.filter((n) => !mine.some((e) => e.juz === n)).map((n) => (
-                        <option key={n} value={n}>
-                          {tr("Juz {n}", { n })}
-                        </option>
+                      {tr("Add")}
+                    </button>
+                  )}
+                  <button type="button" onClick={() => setBulk(null)} className="underline">
+                    {tr("Cancel")}
+                  </button>
+                </span>
+              ) : (
+                <button type="button" onClick={() => setBulk({ halaqa, juz: "" })} className="text-[12px] font-semibold underline underline-offset-2">
+                  {tr("Same Juz for the halaqa")}
+                </button>
+              )}
+            </div>
+            <ul className="divide-y divide-surface-border">
+              {list.map((s) => {
+                const mine = live.filter((e) => e.student_id === s.id).sort((a, b) => a.juz - b.juz);
+                const open = JUZ_NUMBERS.filter((n) => !mine.some((e) => e.juz === n));
+                const done = [...(passed[s.id] ?? [])].sort((a, b) => b - a);
+                const openPassed = open.filter((n) => hasPassed(s.id, n)).sort((a, b) => b - a);
+                return (
+                  <li key={s.id} className="py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5" data-student={s.name}>
+                    <span className="min-w-[10rem] flex-1">
+                      <span className="block font-semibold text-[14px] text-ink">{s.name}</span>
+                      {limit && (
+                        <span className="block text-[11px] text-ink-muted">
+                          {done.length ? tr("Passed: Juz {list}", { list: done.join(", ") }) : tr("No Juz passed in a Juz test yet")}
+                        </span>
+                      )}
+                    </span>
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      {mine.map((e) => (
+                        <span key={e.id} className="inline-flex items-center gap-1 rounded-full border border-surface-border px-2.5 py-1 text-[12px]">
+                          {tr("Juz {n}", { n: e.juz })}
+                          {!hasPassed(s.id, e.juz) && ["to_schedule", "scheduled"].includes(examStatus(e, passMark)) && (
+                            <span className="text-amber-700 dark:text-amber-300">· {tr("Juz test not passed yet")}</span>
+                          )}
+                          {examStatus(e, passMark) !== "to_schedule" && <span className="text-ink-muted">· {tr(STATUS_LABEL[examStatus(e, passMark)])}</span>}
+                          {canRemove(e) && (
+                            <button type="button" disabled={busy} aria-label={tr("Remove")} onClick={() => onRemove(e)} className="text-ink-muted hover:text-red-700 ms-0.5">
+                              ×
+                            </button>
+                          )}
+                        </span>
                       ))}
-                    </select>
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ))}
+                      <select
+                        value=""
+                        disabled={busy}
+                        aria-label={tr("Add a Juz for {name}", { name: s.name })}
+                        onChange={(e) => e.target.value && pickOne(s, Number(e.target.value))}
+                        className={small}
+                      >
+                        <option value="">{tr("+ Juz")}</option>
+                        {limit ? (
+                          <>
+                            {openPassed.length > 0 && <optgroup label={tr("Passed in a Juz test")}>{openPassed.map(juzOption)}</optgroup>}
+                            <optgroup label={tr("Not passed yet (needs your OK)")}>{open.filter((n) => !hasPassed(s.id, n)).map(juzOption)}</optgroup>
+                          </>
+                        ) : (
+                          open.map(juzOption)
+                        )}
+                      </select>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -81,6 +81,11 @@ export function latestFor(e: Exam, all: Exam[]): Exam {
 
 export const JUZ_NUMBERS = Array.from({ length: 30 }, (_, i) => i + 1);
 
+/** Parents hear about an exam this many days before it, unless the office says otherwise (1 to 14). */
+export const DEFAULT_REMINDER_DAYS = 3;
+export const REMINDER_DAY_CHOICES = Array.from({ length: 14 }, (_, i) => i + 1);
+export const okReminderDays = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 14;
+
 /** "Tue 3 Mar 2026, 10:30" for an email or a card, spelled out by hand so every runtime writes it the same. */
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];

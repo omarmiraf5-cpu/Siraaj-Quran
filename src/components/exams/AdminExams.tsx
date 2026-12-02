@@ -5,8 +5,8 @@ import { formatDay } from "@/data/demo";
 import { useLanguage } from "@/components/LanguageProvider";
 import { PortalHero } from "@/components/PortalHero";
 import { EmptyNote, LoadingNote, Modal, SectionCard, SegmentedSwitch, StatTile } from "@/components/portal-ui";
-import { callOps } from "@/hooks/useOpsApi";
-import type { Exam, ExamPeriod } from "@/lib/exams";
+import { callOps, type OpsApi } from "@/hooks/useOpsApi";
+import { REMINDER_DAY_CHOICES, type Exam, type ExamPeriod } from "@/lib/exams";
 import { printReportCards, resultsPdf, resultsWorkbook, standing, summary } from "@/lib/examPrint";
 import { ExamPill, JuzChooser, MarkRow, PeriodPicker, field, small, useStaffExams } from "@/components/exams/ExamParts";
 
@@ -103,7 +103,7 @@ export function AdminExams() {
       {!data.enabled ? (
         <SectionCard title={tr("Switch on quarterly exams")}>
           <p className="text-[14px] text-ink-body mb-3">
-            {tr("Four times a year: teachers choose each student's Juz, the office books a date, time and examiner, the examiner marks it out of 100, and the office releases the results. Parents are emailed when an exam is booked, three days before, and when the result is released.")}
+            {tr("Four times a year: teachers choose each student's Juz, the office books a date, time and examiner, the examiner marks it out of 100, and the office releases the results. Parents are emailed when an exam is booked, a few days before it (you choose how many), and when the result is released.")}
           </p>
           <button type="button" disabled={busy || data.needs_update} onClick={() => setExams(true)} className="btn btn-primary">
             {tr("Switch on exams")}
@@ -149,10 +149,12 @@ export function AdminExams() {
                     exams={exams}
                     passMark={pm}
                     busy={busy}
+                    limit={data.limit_to_passed === true}
+                    passed={data.passed}
                     canRemove={(e) => e.score === null && !e.absent && !e.released_at}
-                    onAdd={async (picks) => {
+                    onAdd={async (picks, override) => {
                       setBusy(true);
-                      await act({ action: "choose", period_id: period.id, picks });
+                      await act({ action: "choose", period_id: period.id, picks, override });
                       setBusy(false);
                     }}
                     onRemove={async (e) => {
@@ -181,6 +183,8 @@ export function AdminExams() {
           )}
         </>
       )}
+
+      {data.enabled && !data.needs_update && <ReminderDays api={x.api} />}
 
       {data.enabled && (
         <p className="text-[12px] text-ink-muted">
@@ -617,3 +621,60 @@ function Results({
   );
 }
 
+
+/** How many days before an exam parents get its reminder email: the office's choice. */
+function ReminderDays({ api }: { api: OpsApi }) {
+  const { tr } = useLanguage();
+  const [days, setDays] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    callOps<{ exam_reminder_days?: number }>(api, "/api/school-settings")
+      .then((r) => setDays(r.exam_reminder_days ?? 3))
+      .catch(() => setDays(3));
+  }, [api]);
+  const change = async (n: number) => {
+    const was = days;
+    setDays(n);
+    setBusy(true);
+    setError("");
+    setDone(false);
+    try {
+      const r = await callOps<{ exam_reminder_days: number }>(api, "/api/school-settings", "PATCH", { exam_reminder_days: n });
+      setDays(r.exam_reminder_days);
+      setDone(true);
+    } catch (e) {
+      setDays(was);
+      setError(tr((e as Error).message));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card-quiet p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold text-[14px] text-ink">{tr("Exam reminder to parents")}</p>
+        <p className="text-[12px] text-ink-muted">{tr("An email and a notice before each booked exam, with its day, time and examiner.")}</p>
+        {error && <p className="text-[12px] text-red-700 dark:text-red-300">{error}</p>}
+      </div>
+      <label className="flex items-center gap-2 text-[13px] text-ink-body">
+        <select
+          value={days ?? ""}
+          disabled={days === null || busy}
+          onChange={(e) => change(Number(e.target.value))}
+          className={small}
+          aria-label={tr("Exam reminder to parents")}
+        >
+          {days === null && <option value="">…</option>}
+          {REMINDER_DAY_CHOICES.map((n) => (
+            <option key={n} value={n}>
+              {n === 1 ? tr("The day before") : tr("{count} days before", { count: n })}
+            </option>
+          ))}
+        </select>
+        {done && <span className="text-[12px] font-semibold text-green-700 dark:text-green-300">✓ {tr("Saved")}</span>}
+      </label>
+    </div>
+  );
+}

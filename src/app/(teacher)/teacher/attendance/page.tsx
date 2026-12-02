@@ -30,7 +30,7 @@ import { PlanAlertBanner } from "@/components/yearly-plan-ui";
 import { myHalaqas, narrowToMine, type MyHalaqa } from "@/lib/teacherScope";
 import { useToast } from "@/components/Toast";
 import { PressButton } from "@/components/PressButton";
-import { NO_DETAIL, REASONS, REASON_LABEL, hhmm, type MarkDetail, type Reason } from "@/lib/absence";
+import { NO_DETAIL, REASONS, REASON_LABEL, excuses, hhmm, type MarkDetail, type Reason } from "@/lib/absence";
 import { RegisterAwayNotes, useAwayToday } from "@/components/attendance/AwayToday";
 
 /** A child whose absences just reached a run long enough to tell home about. */
@@ -296,9 +296,15 @@ export default function TeacherAttendancePage() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [pendingCount]);
 
-  const mark = (id: string, status: AttendanceStatus) => {
+  // What parents have said about today, by child — and who of them a
+  // parent reported away all day, which counts as excused.
+  const away = useAwayToday("teacher", isDemo, today);
+  const excusedToday = new Set([...away].filter(([, rs]) => rs.some(excuses)).map(([id]) => id));
+
+  const mark = (id: string, tapped: AttendanceStatus) => {
     if (!fresh) return;
     setSaved(false);
+    const status = tapped === "absent" && excusedToday.has(id) ? "excused" : tapped;
     setRecords((r) => {
       const next = { ...r };
       // Tapping the same mark again clears it, so a mis-tap is undoable.
@@ -307,9 +313,6 @@ export default function TeacherAttendancePage() {
       return next;
     });
   };
-
-  // What parents have said about today, by child.
-  const away = useAwayToday("teacher", isDemo, today);
 
   // The halaqa on screen, and its children, labelled with it.
   const halaqa = halaqas?.find((h) => h.id === halaqaId) ?? null;
@@ -342,7 +345,8 @@ export default function TeacherAttendancePage() {
   const markAllPresent = () => {
     if (!fresh) return;
     setSaved(false);
-    setRecords((r) => ({ ...r, ...Object.fromEntries(roster.map((s) => [s.id, "present" as const])) }));
+    // A child a parent reported away all day is excused, not present.
+    setRecords((r) => ({ ...r, ...Object.fromEntries(roster.map((s) => [s.id, excusedToday.has(s.id) ? ("excused" as const) : ("present" as const)])) }));
   };
 
   const count = (s: AttendanceStatus) =>
@@ -384,19 +388,30 @@ export default function TeacherAttendancePage() {
       if (res.status === 401) throw new Error(t("teacher.attendance.signedOut"));
       if (!res.ok) throw new Error(body.error ?? t("teacher.attendance.saveFailed"));
       setLongAbsences(Array.isArray(body.alerts) ? body.alerts : []);
+      // A child the parent reported away all day was saved as excused: show it so.
+      const byReport: string[] = Array.isArray(body.excused_by_report) ? body.excused_by_report : [];
+      const savedNow: typeof here = { ...here };
+      for (const id of byReport) if (savedNow[id] === "absent") savedNow[id] = "excused";
+      if (byReport.length) {
+        setRecords((r) => {
+          const n = { ...r };
+          for (const id of byReport) if (n[id] === "absent") n[id] = "excused";
+          return n;
+        });
+      }
 
       setHistory((h) => {
         const next = { ...h };
         for (const student_id of Object.keys(savedHere)) {
           if (!(student_id in here)) next[student_id] = (next[student_id] ?? []).filter((d) => d.date !== today);
         }
-        for (const [student_id, status] of Object.entries(here)) {
+        for (const [student_id, status] of Object.entries(savedNow)) {
           const withoutToday = (next[student_id] ?? []).filter((d) => d.date !== today);
           next[student_id] = [{ date: today, status }, ...withoutToday];
         }
         return next;
       });
-      const nextSaved = { ...Object.fromEntries(Object.entries(savedMarks).filter(([id]) => !inRoster.has(id))), ...here };
+      const nextSaved = { ...Object.fromEntries(Object.entries(savedMarks).filter(([id]) => !inRoster.has(id))), ...savedNow };
       setSavedMarks(nextSaved);
       setSavedDetails((all) => {
         const next = { ...all };
