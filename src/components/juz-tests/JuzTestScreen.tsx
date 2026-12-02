@@ -292,7 +292,7 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
       {toolbar && (
         <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] md:top-0 z-30 -mx-1 px-1 py-1.5 sm:py-2 bg-surface-bg/95 backdrop-blur space-y-1.5 sm:space-y-2">
           {questions && questions.length > 0 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar" role="group" aria-label={tr("Questions")}>
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-2.5 pe-2.5 -mt-2" role="group" aria-label={tr("Questions")}>
               {questions.map((q) => {
                 const on = q.n === asking;
                 const n = inQuestion(q).length;
