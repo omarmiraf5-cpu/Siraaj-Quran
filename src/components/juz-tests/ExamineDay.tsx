@@ -92,6 +92,21 @@ export function ExamineDay({ role, testHref, heading = true }: { role: "teacher"
       </div>
 
       {error && <ErrorNote>{error}</ErrorNote>}
+      {day && date && date <= day.today && (() => {
+        const next = day.tests.find((t) => !t.result);
+        return next ? (
+          <Link href={testHref(next.id)} className="flex items-center gap-3 rounded-2xl bg-brand-navy text-white px-4 py-3.5 shadow-e2 hover:opacity-95 transition">
+            <span className="w-10 h-10 rounded-full bg-white/15 grid place-items-center text-[15px] font-bold tabular-nums flex-shrink-0">{next.slot}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[12px] opacity-80">{tr("Start the next test")}</span>
+              <span className="block text-[16px] font-semibold truncate">
+                {next.student_name} · {tr("Juz {juz}", { juz: next.juz })}
+              </span>
+            </span>
+            <span aria-hidden className="text-[20px] rtl:rotate-180">→</span>
+          </Link>
+        ) : null;
+      })()}
       {!day ? (
         <LoadingNote rows={4} />
       ) : day.tests.length === 0 ? (

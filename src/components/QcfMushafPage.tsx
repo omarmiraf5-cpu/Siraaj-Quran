@@ -287,9 +287,10 @@ export function QcfMushafPage({
    * How each ayah shows, for reciting from memory: "hidden" keeps its
    * place on the line but not its words (its end marker stays, so the reader
    * sees where it ends), "turn" is a hidden ayah that is the reader's to
-   * recite now, "dim" is shown faintly. Nothing (undefined) shows it as usual.
+   * recite now, "dim" is shown faintly, "start" is shown on light blue (where
+   * an examiner's question begins). Nothing (undefined) shows it as usual.
    */
-  ayahState?: (surah: number, ayah: number) => "hidden" | "turn" | "dim" | undefined;
+  ayahState?: (surah: number, ayah: number) => "hidden" | "turn" | "dim" | "start" | undefined;
   /** Nothing on the page answers a tap. */
   still?: boolean;
 }) {
@@ -578,7 +579,9 @@ export function QcfMushafPage({
                           ? "bg-emerald-200/70 dark:bg-emerald-900/50 rounded"
                           : hl
                             ? "bg-red-200/70 dark:bg-red-900/50 rounded"
-                            : tappable
+                            : veil === "start"
+                              ? "bg-sky-200/70 dark:bg-sky-800/45 rounded"
+                              : tappable
                               ? "hover:bg-[#c4a95a]/20 rounded"
                               : ""
                   }`}

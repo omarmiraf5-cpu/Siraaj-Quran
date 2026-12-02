@@ -74,6 +74,9 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
   const resultRef = useRef<HTMLDivElement>(null);
   const swipe = useRef<{ x: number; y: number } | null>(null);
 
+  /** The day's next test still to hear, once this one has its result: null while unknown, false when there's none. */
+  const [nextTest, setNextTest] = useState<JuzTest | false | null>(null);
+
   const load = useCallback(async () => {
     try {
       const r = await callJuz<{ test: JuzTest; mistakes: JuzMistake[]; examiner: boolean; today: string; marking?: { pass_mark: number } }>(
@@ -103,6 +106,24 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
     if (mode !== "loading") load();
   }, [mode, load]);
 
+  // With a result in, the day's next student, so the examiner goes straight on.
+  const resultIn = Boolean(test?.result) && examiner;
+  const testDate = test?.test_date;
+  useEffect(() => {
+    if (!resultIn || !testDate) return;
+    let live = true;
+    callJuz<{ tests: JuzTest[] }>(api, `/api/juz-tests/day?date=${testDate}`)
+      .then((r) => {
+        if (!live) return;
+        const waiting = r.tests.filter((t) => !t.result && t.id !== id).sort((a, b) => a.slot - b.slot);
+        setNextTest(waiting.find((t) => t.slot > (test?.slot ?? 0)) ?? waiting[0] ?? false);
+      })
+      .catch(() => live && setNextTest(false));
+    return () => {
+      live = false;
+    };
+  }, [resultIn, testDate, api, id, test?.slot]);
+
   const [first, last] = test ? juzPages(test.juz) : [1, 1];
   const layout = usePageLayout(page);
   const carried = useCarriedWords(page, layout);
@@ -121,7 +142,7 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
     const hi = key(current.end_surah, current.end_ayah);
     return (surah: number, ayah: number) => {
       const k = key(surah, ayah);
-      return k < lo || k > hi ? ("dim" as const) : undefined;
+      return k < lo || k > hi ? ("dim" as const) : k === lo ? ("start" as const) : undefined;
     };
   }, [current]);
 
@@ -348,7 +369,7 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
         <div className="rounded-xl border border-brand-navy/25 bg-brand-navy/5 dark:bg-brand-gold/10 px-3 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1">
           <p className="min-w-0 flex-1 text-[14px] text-ink">
             <span className="font-semibold">{tr("Question {n} of {count}", { n: current.n, count: questions?.length ?? 0 })}:</span>{" "}
-            {tr("read from {start}, they carry on to {end}", {
+            {tr("read from {start} (in blue), they carry on to {end}", {
               start: where(current.surah, current.ayah),
               end: current.end_surah === current.surah ? `${current.end_surah}:${current.end_ayah}` : where(current.end_surah, current.end_ayah),
             })}
@@ -545,6 +566,30 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
                   </button>
                 </div>
                 {saved && <p className="text-[13px] font-semibold text-green-700 dark:text-green-300">{saved}</p>}
+                {test.result &&
+                  nextTest !== null &&
+                  (nextTest ? (
+                    <Link
+                      href={`${backHref}/${nextTest.id}`}
+                      className="flex items-center gap-3 rounded-xl bg-brand-navy text-white px-4 py-3 hover:opacity-95 transition"
+                    >
+                      <span className="w-9 h-9 rounded-full bg-white/15 grid place-items-center text-[14px] font-bold tabular-nums flex-shrink-0">{nextTest.slot}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[12px] opacity-80">{tr("Next student")}</span>
+                        <span className="block text-[15px] font-semibold truncate">
+                          {nextTest.student_name} · {tr("Juz {juz}", { juz: nextTest.juz })}
+                        </span>
+                      </span>
+                      <span aria-hidden className="text-[18px] rtl:rotate-180">→</span>
+                    </Link>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-green-300 dark:border-green-800/50 bg-green-50 dark:bg-green-950/30 px-4 py-3">
+                      <span className="text-[14px] font-semibold text-green-800 dark:text-green-200">✓ {tr("Everyone booked for this day has been heard.")}</span>
+                      <Link href={backHref} className="text-[13px] font-semibold underline underline-offset-2 text-green-800 dark:text-green-200">
+                        {tr("Back to the day's tests")}
+                      </Link>
+                    </div>
+                  ))}
               </>
             ) : test.comment ? (
               <p className="text-[14px] text-ink-body font-serif italic">“{test.comment}”</p>

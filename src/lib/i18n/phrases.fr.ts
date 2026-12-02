@@ -3070,4 +3070,8 @@ export const FR_PHRASES: Record<string, string | Plural> = {
   "A slip they corrected themselves after your tanbih": "Une faute corrigée par l’élève lui-même après votre tanbih",
   "{count} tanbih": "{count} tanbih",
   "{count} fath": "{count} fath",
+  "Start the next test": "Commencer le test suivant",
+  "read from {start} (in blue), they carry on to {end}": "lisez à partir de {start} (en bleu), il poursuit jusqu’à {end}",
+  "Next student": "Élève suivant",
+  "Everyone booked for this day has been heard.": "Tous les élèves prévus ce jour ont été entendus.",
 };

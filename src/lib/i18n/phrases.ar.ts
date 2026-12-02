@@ -3070,4 +3070,8 @@ export const AR_PHRASES: Record<string, string | Plural> = {
   "A slip they corrected themselves after your tanbih": "خطأ صحّحه الطالب بنفسه بعد التنبيه",
   "{count} tanbih": "{count} تنبيه",
   "{count} fath": "{count} فتح",
+  "Start the next test": "ابدأ الاختبار التالي",
+  "read from {start} (in blue), they carry on to {end}": "اقرأ من {start} (بالأزرق)، ويكمل حتى {end}",
+  "Next student": "الطالب التالي",
+  "Everyone booked for this day has been heard.": "اختُبر كل من حُجز له في هذا اليوم.",
 };
