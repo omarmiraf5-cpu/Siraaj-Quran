@@ -195,6 +195,49 @@ export function examResultMessage(school: string, to: ParentContact, r: ResultEm
   };
 }
 
+/* ── Juz tests ── */
+
+export interface JuzResultEmail {
+  child: string;
+  juz: number;
+  passed: boolean;
+  comment: string | null;
+  tajweed: number;
+  memorization: number;
+}
+
+/** "2 tajweed and 1 memorization mistake": what the examiner marked, or null for none. */
+export function mistakeWords(tajweed: number, memorization: number): string | null {
+  const parts = [
+    ...(tajweed ? [`${tajweed} tajweed`] : []),
+    ...(memorization ? [`${memorization} memorization`] : []),
+  ];
+  if (parts.length === 0) return null;
+  return `${parts.join(" and ")} mistake${tajweed + memorization === 1 ? "" : "s"}`;
+}
+
+/** A Juz test heard: passed, or to be revised and booked again. */
+export function juzTestResultMessage(school: string, to: ParentContact, r: JuzResultEmail, replyTo?: string): OutgoingEmail {
+  const greeting = greetingFor(to.name);
+  const title = r.passed ? `${r.child} passed Juz ${r.juz}` : `${r.child}'s Juz ${r.juz} test`;
+  const result = r.passed
+    ? `${r.child} passed the test on Juz ${r.juz}, MashaAllah.`
+    : `${r.child} didn't pass the test on Juz ${r.juz} this time. Their teacher will help them revise it and book it again.`;
+  const resultHtml = r.passed
+    ? `${b(r.child)} passed the test on ${b(`Juz ${r.juz}`)}, MashaAllah.`
+    : `${b(r.child)} didn't pass the test on ${b(`Juz ${r.juz}`)} this time. Their teacher will help them revise it and book it again.`;
+  const marked = mistakeWords(r.tajweed, r.memorization);
+  const extra = [...(marked ? [`The examiner marked ${marked}.`] : []), ...(r.comment ? [`The examiner wrote: “${r.comment}”`] : [])];
+  return {
+    from: EMAIL_FROM,
+    to: to.email,
+    replyTo,
+    subject: `${school}: ${title}`,
+    text: [greeting, "", result, ...extra.flatMap((l) => ["", l]), "", `${SITE_URL}/parent`, "", school].join("\n"),
+    html: frame("Juz test", title, greeting, [resultHtml, ...extra.map(escapeHtml), escapeHtml("It's in the parent portal too.")], { href: `${SITE_URL}/parent`, label: "See it in the portal" }, school),
+  };
+}
+
 /** Sends a batch; never throws (see sendEmailBatch). */
 export async function sendAll(what: string, emails: OutgoingEmail[]): Promise<{ sent: number; error?: string }> {
   if (emails.length === 0) return { sent: 0 };

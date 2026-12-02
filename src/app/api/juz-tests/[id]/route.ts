@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { isError, type Db } from "@/lib/attendanceServer";
-import { juzContext, mayHear, maySee, mistakesOf, notOn, oneTest, withNames } from "@/lib/juzTestsServer";
+import { isError, type Db, type NewNotification } from "@/lib/attendanceServer";
+import { sendPush } from "@/lib/pushServer";
+import { juzContext, mayHear, maySee, mistakesOf, notOn, oneTest, withNames, type JuzContext } from "@/lib/juzTestsServer";
+import { juzTestResultMessage, mistakeWords, officeEmail, parentContacts, sendAll } from "@/lib/schoolEmails";
 
 /**
  * One Juz test. Its teacher, its parent, the office and the examiners can
  * read it with every mistake; the student's own teacher, an examiner or the
- * office records the result.
+ * office records the result. The child's parents hear it: a notice in their
+ * portal and on their phone, and an email where they have one.
  */
 
 // GET → the test and its mistakes.
@@ -87,9 +90,75 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const fresh = await oneTest(ctx.admin, id);
     const { school_id: _school, ...test } = fresh!;
     const [named] = await withNames(ctx.admin, ctx.me.school_id, [test]);
-    return NextResponse.json({ ok: true, test: named });
+    // A new result, or one changed: the parents hear it once.
+    const told = patch.result && patch.result !== row.result ? await tellParents(ctx, id, row.student_id, row.juz, patch.result === "pass", (fresh?.comment as string | null) ?? null) : 0;
+    return NextResponse.json({ ok: true, test: named, parents_told: told });
   } catch (error) {
     console.error("Juz tests: could not save a result", error);
     return NextResponse.json({ error: "Could not save the result — please try again" }, { status: 500 });
+  }
+}
+
+/**
+ * A Juz test's result for the child's parents: a notice in the portal and
+ * on the phone for each (family-code logins too), and an email for each
+ * with a real address. Keyed on the test and the result, so saving the same
+ * result again, or changing only the comment, tells no one twice.
+ */
+async function tellParents(ctx: JuzContext, testId: string, studentId: string, juz: number, passed: boolean, comment: string | null): Promise<number> {
+  try {
+    const { admin, me } = ctx;
+    const [{ data: links }, { data: student }, { data: school }, mistakes] = await Promise.all([
+      admin.from("parent_students").select("parent_id").eq("student_id", studentId),
+      admin.from("students").select("full_name").eq("id", studentId).maybeSingle(),
+      admin.from("schools").select("name, email").eq("id", me.school_id).maybeSingle(),
+      mistakesOf(admin, [testId]),
+    ]);
+    const parentIds = [...new Set(((links ?? []) as Array<{ parent_id: string }>).map((l) => l.parent_id))];
+    if (parentIds.length === 0) return 0;
+    const { data: people } = await admin.from("profiles").select("id, active").in("id", parentIds);
+    const active = ((people ?? []) as Array<{ id: string; active: boolean | null }>).filter((p) => p.active !== false).map((p) => p.id);
+    if (active.length === 0) return 0;
+
+    const child = (student?.full_name as string | undefined) ?? "Your child";
+    const list = mistakes.get(testId) ?? [];
+    const tajweed = list.filter((m) => m.kind === "tajweed").length;
+    const memorization = list.filter((m) => m.kind === "memorization").length;
+    const marked = mistakeWords(tajweed, memorization);
+    const key = `juz-test:${testId}:${passed ? "pass" : "fail"}`;
+    const notices: NewNotification[] = active.map((id) => ({
+      school_id: me.school_id,
+      recipient_id: id,
+      student_id: studentId,
+      kind: "exam",
+      title: passed ? `${child} passed Juz ${juz}` : `${child}'s Juz ${juz} test`,
+      body: passed
+        ? `Passed the Juz test, MashaAllah.${marked ? ` ${marked[0].toUpperCase()}${marked.slice(1)} marked.` : ""}`
+        : `Not passed this time${marked ? ` (${marked})` : ""}. Their teacher will book it again.`,
+      dedupe_key: key,
+    }));
+    // Claimed first: only parents this save told for the first time are emailed.
+    const { data: claimed, error } = await admin
+      .from("notifications")
+      .upsert(notices, { onConflict: "recipient_id,dedupe_key", ignoreDuplicates: true })
+      .select("recipient_id");
+    if (error) {
+      console.error("Juz tests: could not record the parents' notice", error);
+      return 0;
+    }
+    const fresh = new Set(((claimed ?? []) as Array<{ recipient_id: string }>).map((c) => c.recipient_id));
+    if (fresh.size === 0) return 0;
+    // And to their phones.
+    await sendPush(notices.filter((n) => fresh.has(n.recipient_id)).map((n) => ({ userId: n.recipient_id, message: { title: n.title, body: n.body } })));
+    const contacts = (await parentContacts(admin, [studentId])).get(studentId) ?? [];
+    const replyTo = await officeEmail(admin, me.school_id, (school?.email as string | null) ?? null);
+    const emails = contacts
+      .filter((p) => fresh.has(p.id))
+      .map((p) => juzTestResultMessage((school?.name as string) ?? "Your school", p, { child, juz, passed, comment, tajweed, memorization }, replyTo));
+    await sendAll("Juz test results", emails);
+    return fresh.size;
+  } catch (e) {
+    console.error("Juz tests: telling the parents failed", e);
+    return 0;
   }
 }
