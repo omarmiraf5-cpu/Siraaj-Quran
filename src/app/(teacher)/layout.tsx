@@ -173,7 +173,8 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
   return (
     <div className="flex min-h-screen bg-surface-bg">
       <SidebarNav items={items} roleKey={admin ? "role.admin" : "role.teacher"} />
-      <main className="flex-1 px-4 md:px-8 pt-20 md:pt-10 pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:pb-8 overflow-x-clip">{blocked ? null : <PageFade>{children}</PageFade>}</main>
+      {/* min-w-0: a row that scrolls sideways inside a page (the yearly plan's milestone strip, the examiner's pens) must not stretch the whole page past a phone's width. */}
+      <main className="flex-1 min-w-0 px-4 md:px-8 pt-20 md:pt-10 pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:pb-8 overflow-x-clip">{blocked ? null : <PageFade>{children}</PageFade>}</main>
     </div>
   );
 }
