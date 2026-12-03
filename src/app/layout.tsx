@@ -4,6 +4,7 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 import { LanguageProvider } from "@/components/LanguageProvider";
 import { ToastProvider } from "@/components/Toast";
 import { NativeBridge } from "@/components/NativeBridge";
+import { RegisterServiceWorker } from "@/components/RegisterServiceWorker";
 import { ToastProvider as MotionToastProvider } from "@/components/motion-ui";
 import { SITE_URL } from "@/lib/site";
 import "./globals.css";
@@ -63,7 +64,11 @@ export const metadata: Metadata = {
   title: "MyDiiwaan — Quran School Portal",
   description:
     "MyDiiwaan is a Quranic school management portal featuring Tajweed color coding, assignments, and progress tracking.",
-  icons: { icon: "/crest.jpg" },
+  icons: { icon: "/crest.jpg", apple: "/icons/apple-touch-icon.png" },
+  // Opened from the iPhone or iPad home screen, the portal fills the screen like an app.
+  appleWebApp: { capable: true, title: "MyDiiwaan", statusBarStyle: "black-translucent" },
+  // iPhones before iOS 16.4 look for this tag by name.
+  other: { "apple-mobile-web-app-capable": "yes" },
   alternates: { canonical: "/" },
 };
 
@@ -108,6 +113,7 @@ export default function RootLayout({
             it, and this keeps the strip the portal's navy in either theme. */}
         <div aria-hidden className="status-bar-strip" />
         <NativeBridge />
+        <RegisterServiceWorker />
         <ThemeProvider>
           <LanguageProvider>
             <ToastProvider>

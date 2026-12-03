@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { SchoolSwitcher } from "@/components/SchoolSwitcher";
+import { InstallBanner, InstallMenuItem } from "@/components/InstallApp";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useDemoUser } from "@/hooks/useDemoUser";
 import { useMyName } from "@/hooks/useMyName";
@@ -214,6 +215,9 @@ export function SidebarNav({ items, roleKey, userName, portalLinks }: SidebarNav
       </nav>
       </div>
 
+      {/* ── ADD TO HOME SCREEN (phones) ── */}
+      <InstallBanner />
+
       {/* ── MOBILE "MORE" SHEET ── */}
       {showOverflow && moreOpen && (
         <>
@@ -322,10 +326,14 @@ export function SidebarNav({ items, roleKey, userName, portalLinks }: SidebarNav
           })}
         </nav>
 
+        <div className="mt-2">
+          <InstallMenuItem />
+        </div>
+
         <button
           onClick={confirmSignOut}
           title={t("common.signOut")}
-          className="flex items-center gap-3 min-h-11 px-3 rounded-xl text-sm font-medium text-[#102A56] dark:text-ink hover:bg-slate-100 dark:hover:bg-white/5 transition-colors mt-2"
+          className="flex items-center gap-3 min-h-11 px-3 rounded-xl text-sm font-medium text-[#102A56] dark:text-ink hover:bg-slate-100 dark:hover:bg-white/5 transition-colors mt-0.5"
         >
           <LogOut size={20} strokeWidth={1.75} aria-hidden />
           <span>{t("common.signOut")}</span>

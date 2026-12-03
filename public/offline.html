@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#102A56">
+<title>MyDiiwaan — offline</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid; place-items: center; padding: 24px; box-sizing: border-box;
+    background: #102A56; color: #fff; text-align: center;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding-top: max(24px, env(safe-area-inset-top)); padding-bottom: max(24px, env(safe-area-inset-bottom));
+  }
+  main { max-width: 22rem; }
+  img { width: 96px; height: 96px; border-radius: 22px; margin-bottom: 20px; }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  p { margin: 0 0 6px; line-height: 1.5; color: rgba(255,255,255,.8); font-size: 15px; }
+  p[lang="ar"] { font-size: 16px; }
+  button {
+    margin-top: 22px; min-height: 48px; padding: 0 28px; border: 0; border-radius: 14px;
+    background: #e6cd8a; color: #1c1408; font-size: 16px; font-weight: 700;
+  }
+</style>
+</head>
+<body>
+<main>
+  <img src="/icons/icon-192.png" alt="">
+  <h1>You're offline</h1>
+  <p>MyDiiwaan needs an internet connection. Check your signal or Wi-Fi, then try again.</p>
+  <p lang="ar" dir="rtl">أنت غير متصل بالإنترنت. تحقّق من الاتصال ثم حاول مرة أخرى.</p>
+  <button type="button" onclick="location.reload()">Try again · حاول مرة أخرى</button>
+</main>
+</body>
+</html>
