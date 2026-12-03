@@ -344,7 +344,7 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
             </div>
           )}
           {canMark && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar">
               <button
                 type="button"
                 onClick={() => {
@@ -353,7 +353,7 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
                   setRang(Date.now());
                 }}
                 aria-label={tr("Ring the bell")}
-                className="h-10 sm:h-11 px-3.5 rounded-xl border-2 border-amber-500 bg-amber-400 text-amber-950 text-[13px] font-bold whitespace-nowrap flex-shrink-0 flex items-center gap-1.5 active:scale-95 transition"
+                className="h-10 sm:h-11 px-2.5 sm:px-3.5 rounded-xl border-2 border-amber-500 bg-amber-400 text-amber-950 text-[13px] font-bold whitespace-nowrap flex-shrink-0 flex items-center gap-1 sm:gap-1.5 active:scale-95 transition"
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                   <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
@@ -361,8 +361,8 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
                 </svg>
                 {tr("Ring")}
               </button>
-              <span className="w-px h-7 bg-surface-border flex-shrink-0 mx-0.5" aria-hidden />
-              <div className="flex items-center gap-1.5" role="radiogroup" aria-label={tr("Mark with")}>
+              <span className="w-px h-7 bg-surface-border flex-shrink-0 mx-0 sm:mx-0.5" aria-hidden />
+              <div className="flex items-center gap-1 sm:gap-1.5" role="radiogroup" aria-label={tr("Mark with")}>
               {MISTAKE_KINDS.map((k) => (
                 <button
                   key={k}
@@ -370,7 +370,7 @@ export function JuzTestScreen({ id, role, backHref }: { id: string; role: "teach
                   role="radio"
                   aria-checked={pen === k}
                   onClick={() => setPen(k)}
-                  className={`h-10 sm:h-11 px-3 rounded-xl border-2 text-[13px] font-semibold whitespace-nowrap flex-shrink-0 transition ${pen === k ? PEN_ON[k] : PEN_OFF[k]}`}
+                  className={`h-10 sm:h-11 px-2 sm:px-3 rounded-xl border-2 text-[12.5px] sm:text-[13px] font-semibold whitespace-nowrap flex-shrink-0 transition ${pen === k ? PEN_ON[k] : PEN_OFF[k]}`}
                 >
                   {k === "tanbih" ? tr("Tanbih") : k === "memorization" ? tr("Fath") : tr("Tajweed")}{" "}
                   <span className="tabular-nums opacity-90">−{half(DEDUCT[k])}</span>
