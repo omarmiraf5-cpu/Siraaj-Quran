@@ -203,7 +203,8 @@ export function AwayTodayView({ role }: { role: "teacher" | "admin" }) {
               <ul className="divide-y divide-surface-border">
                 {reports.map((r) => (
                   <li key={r.id} className="py-3 flex flex-wrap items-start gap-x-3 gap-y-2">
-                    <div className="min-w-0 flex-1">
+                    {/* A basis (not 0), so on a phone the buttons drop below the text instead of squeezing it to one word a line. */}
+                    <div className="min-w-0 flex-[1_1_14rem]">
                       <p className="font-semibold text-[14px] text-ink">
                         {r.student_name}
                         {r.halaqa && <span className="font-normal text-ink-muted"> · {r.halaqa}</span>}
