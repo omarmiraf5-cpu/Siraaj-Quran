@@ -207,7 +207,7 @@ export function StatTile({
         </span>
       )}
       <p
-        className={`text-[26px] font-bold tabular-nums leading-none ${
+        className={`${String(value).length >= 10 ? "text-[19px]" : String(value).length >= 8 ? "text-[22px]" : "text-[26px]"} font-bold tabular-nums leading-none [overflow-wrap:anywhere] ${
           status ? (Number(value) === 0 ? "text-slate-400 dark:text-slate-500" : STATUS_VALUE[status]) : "text-ink"
         }`}
       >
