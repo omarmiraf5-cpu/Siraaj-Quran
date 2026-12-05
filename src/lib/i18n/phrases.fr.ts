@@ -3159,4 +3159,8 @@ export const FR_PHRASES: Record<string, string | Plural> = {
   "what came in, and a check against the card machine": "ce qui est entré, et une vérification avec le terminal de paiement",
   "{amount} paid earlier, before payments were listed here.": "{amount} payés auparavant, avant que les paiements soient listés ici.",
   "Takings": "Encaissements",
+  "Don't see it? Open this page in Chrome and try again.": "Vous ne le voyez pas ? Ouvrez cette page dans Chrome et réessayez.",
+  "Tap the menu button in your browser. It's the three dots, usually at the top right.": "Touchez le bouton de menu de votre navigateur. Ce sont les trois points, en général en haut à droite.",
+  "Tap “Add to Home screen” or “Install app”.": "Touchez « Ajouter à l'écran d'accueil » ou « Installer l'application ».",
+  "Tap “Add” or “Install”. MyDiiwaan now opens from your home screen, like an app.": "Touchez « Ajouter » ou « Installer ». MyDiiwaan s'ouvre maintenant depuis votre écran d'accueil, comme une application.",
 };

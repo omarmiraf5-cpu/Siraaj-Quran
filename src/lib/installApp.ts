@@ -7,6 +7,10 @@ import { Capacitor } from "@capacitor/core";
  *  - Android phones and tablets, and Chrome or Edge on a computer, offer an
  *    install of their own: the browser hands the page an event, kept here and
  *    played when someone taps Add.
+ *  - The browser doesn't always send that event: Chrome holds it back on some
+ *    visits, and other Android browsers (Samsung Internet, Firefox, the ones
+ *    inside WhatsApp or Facebook) may not send it at all. An Android device
+ *    without it is shown the steps for the browser's menu instead.
  *  - iPhones and iPads give the page no such offer: the person has to use
  *    the browser's Share menu, so they're shown the steps.
  *
@@ -40,11 +44,15 @@ if (typeof window !== "undefined") {
   });
 }
 
-export type InstallKind = "none" | "prompt" | "ios";
+export type InstallKind = "none" | "prompt" | "ios" | "android";
 
 /** Opened from the home screen rather than in a browser tab. */
 function isStandalone(): boolean {
   return window.matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+}
+
+function isAndroid(): boolean {
+  return /Android/i.test(navigator.userAgent);
 }
 
 /** An iPhone, or an iPad (which calls itself a Mac, but has a touch screen). */
@@ -61,7 +69,8 @@ function kindNow(): InstallKind {
     return "none";
   }
   if (offered) return "prompt";
-  return isIos() ? "ios" : "none";
+  if (isIos()) return "ios";
+  return isAndroid() ? "android" : "none";
 }
 
 const subscribe = (l: () => void) => {

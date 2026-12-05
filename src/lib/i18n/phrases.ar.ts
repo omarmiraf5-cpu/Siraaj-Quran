@@ -3159,4 +3159,8 @@ export const AR_PHRASES: Record<string, string | Plural> = {
   "what came in, and a check against the card machine": "ما وصل، ومطابقة مع جهاز البطاقات",
   "{amount} paid earlier, before payments were listed here.": "{amount} دُفعت سابقًا، قبل أن تُدرَج الدفعات هنا.",
   "Takings": "المقبوضات",
+  "Don't see it? Open this page in Chrome and try again.": "لا تجده؟ افتح هذه الصفحة في متصفح Chrome وحاول مرة أخرى.",
+  "Tap the menu button in your browser. It's the three dots, usually at the top right.": "اضغط على زر القائمة في المتصفح. إنه النقاط الثلاث، وغالبًا في أعلى اليمين.",
+  "Tap “Add to Home screen” or “Install app”.": "اضغط على «إضافة إلى الشاشة الرئيسية» أو «تثبيت التطبيق».",
+  "Tap “Add” or “Install”. MyDiiwaan now opens from your home screen, like an app.": "اضغط على «إضافة» أو «تثبيت». سيُفتح ديواني الآن من شاشتك الرئيسية، مثل أي تطبيق.",
 };

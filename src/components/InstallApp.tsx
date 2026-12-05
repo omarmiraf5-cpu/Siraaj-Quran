@@ -16,6 +16,17 @@ function ShareIcon({ size = 20 }: { size?: number }) {
   );
 }
 
+/** The browser's menu button on Android: three dots, one above the other. */
+function MenuDotsIcon({ size = 20 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <circle cx="12" cy="5" r="2" />
+      <circle cx="12" cy="12" r="2" />
+      <circle cx="12" cy="19" r="2" />
+    </svg>
+  );
+}
+
 function PhoneIcon({ size = 20 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -27,14 +38,20 @@ function PhoneIcon({ size = 20 }: { size?: number }) {
   );
 }
 
-/** The steps on an iPhone or iPad, where the page can't offer the install itself. */
-function IosSteps({ onClose }: { onClose: () => void }) {
+/** The steps where the page can't offer the install itself: an iPhone or iPad, or an Android browser that hasn't sent the offer. */
+function HomeScreenSteps({ android, onClose }: { android: boolean; onClose: () => void }) {
   const { tr } = useLanguage();
-  const steps = [
-    { icon: <ShareIcon size={22} />, text: tr("Tap the Share button in your browser. It's a square with an arrow pointing up.") },
-    { icon: <span className="text-[18px] font-bold leading-none">+</span>, text: tr("Scroll down and tap “Add to Home Screen”.") },
-    { icon: <span className="text-[15px] font-bold leading-none">✓</span>, text: tr("Tap “Add”. MyDiiwaan now opens from your home screen, like an app.") },
-  ];
+  const steps = android
+    ? [
+        { icon: <MenuDotsIcon size={22} />, text: tr("Tap the menu button in your browser. It's the three dots, usually at the top right.") },
+        { icon: <span className="text-[18px] font-bold leading-none">+</span>, text: tr("Tap “Add to Home screen” or “Install app”.") },
+        { icon: <span className="text-[15px] font-bold leading-none">✓</span>, text: tr("Tap “Add” or “Install”. MyDiiwaan now opens from your home screen, like an app.") },
+      ]
+    : [
+        { icon: <ShareIcon size={22} />, text: tr("Tap the Share button in your browser. It's a square with an arrow pointing up.") },
+        { icon: <span className="text-[18px] font-bold leading-none">+</span>, text: tr("Scroll down and tap “Add to Home Screen”.") },
+        { icon: <span className="text-[15px] font-bold leading-none">✓</span>, text: tr("Tap “Add”. MyDiiwaan now opens from your home screen, like an app.") },
+      ];
   return (
     <Modal title={tr("Add to home screen")} subtitle={tr("No app store needed")} onClose={onClose}>
       <div className="p-5 space-y-4">
@@ -49,7 +66,9 @@ function IosSteps({ onClose }: { onClose: () => void }) {
             </li>
           ))}
         </ol>
-        <p className="text-[12px] text-ink-muted">{tr("Don't see “Add to Home Screen”? Open this page in Safari and try again.")}</p>
+        <p className="text-[12px] text-ink-muted">
+          {android ? tr("Don't see it? Open this page in Chrome and try again.") : tr("Don't see “Add to Home Screen”? Open this page in Safari and try again.")}
+        </p>
         <button type="button" onClick={onClose} className="btn btn-primary w-full">
           {tr("Got it")}
         </button>
@@ -58,13 +77,13 @@ function IosSteps({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Starts the install: the browser's own dialog where there is one, the iPhone and iPad steps otherwise. */
+/** Starts the install: the browser's own dialog where there is one, the steps otherwise. */
 function useAdd() {
   const kind = useInstallKind();
   const [steps, setSteps] = useState(false);
   const add = async () => {
     if (kind === "prompt") await promptInstall();
-    else if (kind === "ios") setSteps(true);
+    else if (kind === "ios" || kind === "android") setSteps(true);
   };
   return { kind, add, steps, closeSteps: () => setSteps(false) };
 }
@@ -87,7 +106,7 @@ export function InstallMenuItem() {
         <PhoneIcon size={20} />
         <span>{tr("Add to home screen")}</span>
       </button>
-      {steps && <IosSteps onClose={closeSteps} />}
+      {steps && <HomeScreenSteps android={kind === "android"} onClose={closeSteps} />}
     </>
   );
 }
@@ -135,7 +154,7 @@ export function InstallBanner() {
           </button>
         </div>
       </div>
-      {steps && <IosSteps onClose={closeSteps} />}
+      {steps && <HomeScreenSteps android={kind === "android"} onClose={closeSteps} />}
     </>
   );
 }
