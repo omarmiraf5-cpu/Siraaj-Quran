@@ -99,6 +99,8 @@ export default function AdminPaymentsPage() {
   const [payAmount, setPayAmount] = useState("");
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
+  const [takeBack, setTakeBack] = useState("");
+  const [fixing, setFixing] = useState(false);
   // A school of a few hundred has a few hundred charges a term: the list is
   // searched and narrowed rather than scrolled.
   const [query, setQuery] = useState("");
@@ -268,6 +270,77 @@ export default function AdminPaymentsPage() {
       toast.error(message);
     } finally {
       setPaying(false);
+    }
+  };
+
+  // Putting right a mistake. A payment is a running total on its fee, so taking
+  // one back means taking that amount off the total; deleting a fee takes the
+  // payments recorded on it too. Both are asked about first, and the office's
+  // audit log records them.
+  const takeBackPayment = async (fee: DemoFee) => {
+    const amount = Number(takeBack);
+    if (!(amount > 0) || amount > fee.amountPaid || fixing) return;
+    if (!window.confirm(tr("Take {amount} back off {name}'s \"{description}\"? It will show as {left} paid.", { amount: money(amount), name: studentName(fee.studentId), description: fee.description, left: money(Math.round((fee.amountPaid - amount) * 100) / 100) }))) return;
+    setFixing(true);
+    setPayError(null);
+    try {
+      if (isDemo) {
+        const amountPaid = Math.round((fee.amountPaid - amount) * 100) / 100;
+        const next = { ...overrides, [fee.id]: { ...overrides[fee.id], amountPaid } };
+        setOverrides(next);
+        writeDemoStore(DEMO_FEE_OVERRIDES_KEY, next);
+        setFees(allFees(created, next));
+      } else {
+        const res = await fetch(`/api/admin/fees/${fee.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ take_back: amount }) });
+        if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "Couldn't take that back. Please try again.");
+        await loadRealFees();
+      }
+      setOpenId(null);
+      setTakeBack("");
+      toast.success(tr("{amount} taken back from {name}.", { amount: money(amount), name: studentName(fee.studentId) }));
+    } catch (e) {
+      const message = e instanceof Error ? tr(e.message) : tr("Couldn't take that back. Please try again.");
+      setPayError(message);
+      toast.error(message);
+    } finally {
+      setFixing(false);
+    }
+  };
+
+  const deleteFee = async (fee: DemoFee) => {
+    if (fixing) return;
+    const ask = fee.amountPaid > 0
+      ? tr("Delete the fee \"{description}\" for {name}? The {paid} paid on it goes too. This can't be undone.", { description: fee.description, name: studentName(fee.studentId), paid: money(fee.amountPaid) })
+      : tr("Delete the fee \"{description}\" for {name}? This can't be undone.", { description: fee.description, name: studentName(fee.studentId) });
+    if (!window.confirm(ask)) return;
+    setFixing(true);
+    setPayError(null);
+    try {
+      if (isDemo) {
+        if (created.some((c) => c.id === fee.id)) {
+          const next = created.filter((c) => c.id !== fee.id);
+          setCreated(next);
+          writeDemoStore(DEMO_CREATED_FEES_KEY, next);
+          setFees(allFees(next, overrides));
+        } else {
+          const next = { ...overrides, [fee.id]: { ...overrides[fee.id], deleted: true } };
+          setOverrides(next);
+          writeDemoStore(DEMO_FEE_OVERRIDES_KEY, next);
+          setFees(allFees(created, next));
+        }
+      } else {
+        const res = await fetch(`/api/admin/fees/${fee.id}`, { method: "DELETE" });
+        if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "Couldn't delete that fee. Please try again.");
+        await loadRealFees();
+      }
+      setOpenId(null);
+      toast.success(tr("Fee deleted."));
+    } catch (e) {
+      const message = e instanceof Error ? tr(e.message) : tr("Couldn't delete that fee. Please try again.");
+      setPayError(message);
+      toast.error(message);
+    } finally {
+      setFixing(false);
     }
   };
 
@@ -504,6 +577,7 @@ export default function AdminPaymentsPage() {
                         onClick={() => {
                           setOpenId(isOpen ? null : f.id);
                           setPayAmount("");
+                          setTakeBack("");
                           setPayError(null);
                         }}
                         aria-expanded={isOpen}
@@ -577,6 +651,54 @@ export default function AdminPaymentsPage() {
                               </div>
                             </>
                           )}
+
+                          {/* For a charge or a payment entered by mistake. */}
+                          <div className="pt-3 border-t border-surface-border space-y-3">
+                            {f.amountPaid > 0 && (
+                              <div>
+                                <label className="block text-xs font-semibold text-ink mb-1.5">
+                                  {tr("Entered a payment by mistake? Take it back")}
+                                </label>
+                                <p className="text-[12px] text-ink-muted mb-1.5">{tr("{amount} has been paid so far.", { amount: money(f.amountPaid) })}</p>
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    max={f.amountPaid}
+                                    value={takeBack}
+                                    onChange={(e) => setTakeBack(e.target.value)}
+                                    placeholder={tr("Amount to take back")}
+                                    aria-label={tr("Amount to take back")}
+                                    aria-invalid={Number(takeBack) > f.amountPaid}
+                                    className="flex-1 min-w-0 bg-surface-card border border-surface-border rounded-xl px-3 py-2.5 text-sm text-ink focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600/30 transition"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => takeBackPayment(f)}
+                                    disabled={!(Number(takeBack) > 0) || Number(takeBack) > f.amountPaid || fixing}
+                                    className="flex-shrink-0 text-[13px] font-semibold px-3.5 py-2.5 rounded-xl border border-red-300 text-red-700 dark:text-red-300 dark:border-red-800/60 disabled:opacity-40 hover:bg-red-50 dark:hover:bg-red-950/30 transition"
+                                  >
+                                    {tr("Take back")}
+                                  </button>
+                                </div>
+                                {Number(takeBack) > f.amountPaid && (
+                                  <p className="text-[12px] text-status-error-text mt-1.5">
+                                    {tr("Only {amount} has been paid on this fee.", { amount: money(f.amountPaid) })}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                            {payError && status === "paid" && <p className="text-[12px] text-status-error-text">{payError}</p>}
+                            <button
+                              type="button"
+                              onClick={() => deleteFee(f)}
+                              disabled={fixing}
+                              className="text-[13px] font-semibold text-red-700 dark:text-red-300 hover:underline disabled:opacity-50"
+                            >
+                              {tr("Delete this fee")}
+                            </button>
+                          </div>
                         </div>
                       )}
                     </li>

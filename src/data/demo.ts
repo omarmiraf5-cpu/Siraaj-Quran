@@ -419,7 +419,10 @@ export const DAILY_RATING_DOT: Record<DailyRating, string> = {
  */
 export type AssignmentOverride = Partial<
   Pick<QuranicAssignment, "daily_rating" | "teacher_notes" | "status" | "memorization_level">
->;
+> & {
+  /** Deleted by the teacher: the sample assignments are static, so they are hidden rather than removed. */
+  deleted?: boolean;
+};
 
 export function withOverride(
   a: QuranicAssignment,
@@ -833,10 +836,13 @@ export const DEMO_FEES: DemoFee[] = [
 export const DEMO_CREATED_FEES_KEY = "demo_created_fees";
 export const DEMO_FEE_OVERRIDES_KEY = "demo_fee_overrides";
 
-export type FeeOverride = Partial<Pick<DemoFee, "description" | "amountDue" | "amountPaid" | "dueDate">>;
+export type FeeOverride = Partial<Pick<DemoFee, "description" | "amountDue" | "amountPaid" | "dueDate">> & {
+  /** Deleted by the office: the sample fees are static, so they are hidden rather than removed. */
+  deleted?: boolean;
+};
 
 export function allFees(created: DemoFee[], overrides: Record<string, FeeOverride>): DemoFee[] {
-  return [...DEMO_FEES, ...created].map((f) => ({ ...f, ...overrides[f.id] }));
+  return [...DEMO_FEES, ...created].filter((f) => !overrides[f.id]?.deleted).map((f) => ({ ...f, ...overrides[f.id] }));
 }
 
 export function money(amount: number): string {

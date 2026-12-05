@@ -33,6 +33,7 @@ import { Mushaf } from "@/components/Mushaf";
 import { SurahPicker } from "@/components/SurahPicker";
 import { createClient } from "@/lib/supabase/client";
 import { sessionUser } from "@/lib/supabase/sessionUser";
+import { useToast } from "@/components/Toast";
 import { ClassGrader, COMMON_COMMENTS } from "@/components/ClassGrader";
 import { RATING_COLOUR } from "@/lib/progressStats";
 import { pagesToRange } from "@/lib/pageRange";
@@ -142,6 +143,7 @@ const EXTRA_KINDS: ExtraKind[] = ["homework", "recent", "old"];
 const EVERYONE = "__everyone__";
 
 export default function QuranAssignmentsPage() {
+  const toast = useToast();
   const supabase = createClient();
   const { language, tr } = useLanguage();
   const surahs = QURAN;
@@ -1100,7 +1102,9 @@ export default function QuranAssignmentsPage() {
           ),
         ]
       : realAssignments
-  ).map((a) => withOverride(a, overrides));
+  )
+    .filter((a) => !overrides[a.id]?.deleted)
+    .map((a) => withOverride(a, overrides));
 
   // The list, one group per halaqa (with its grade, where the school has them),
   // so a teacher with several halaqas grades one at a time.
@@ -1128,6 +1132,50 @@ export default function QuranAssignmentsPage() {
   };
 
   // `quick` grades a piece straight from its row — "Did not recite" — leaving its note alone.
+  // Takes away a piece of work entered by mistake. The one who set it only; a
+  // graded one asks again, because its grade and its entry in the history go too.
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteAssignment = async (a: QuranicAssignment) => {
+    const name = students.find((x) => x.id === a.student_id)?.full_name ?? tr("this student");
+    const graded = a.daily_rating !== null;
+    const ask = graded
+      ? tr("Delete this assignment for {name}? It has been graded, and its grade and its entry in {name}'s history go with it. This can't be undone.", { name })
+      : tr("Delete this assignment for {name}? This can't be undone.", { name });
+    if (!window.confirm(ask)) return;
+    setDeletingId(a.id);
+    setDeleteError(null);
+    try {
+      if (isDemo) {
+        const made = demoCreated.some((d) => d.id === a.id);
+        if (made) {
+          const next = demoCreated.filter((d) => d.id !== a.id);
+          setDemoCreated(next);
+          writeDemoStore(DEMO_CREATED_KEY, next);
+        } else {
+          const next = { ...overrides, [a.id]: { ...overrides[a.id], deleted: true } };
+          setOverrides(next);
+          writeDemoStore(OVERRIDES_KEY, next);
+        }
+      } else {
+        const res = await fetch(`/api/quranic-assignments/${a.id}${graded ? "?withGrade=1" : ""}`, { method: "DELETE" });
+        if (!res.ok) {
+          const b = await res.json().catch(() => ({}));
+          throw new Error(b.error ?? "Couldn't delete that. Please try again.");
+        }
+        setRealAssignments((list) => list.filter((x) => x.id !== a.id));
+        // The history entry went with it.
+        if (graded) await loadRealLog();
+      }
+      setEditingId(null);
+      toast.success(tr("Assignment deleted."));
+    } catch (e) {
+      setDeleteError(e instanceof Error ? tr(e.message) : tr("Couldn't delete that. Please try again."));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const saveEdit = async (a: QuranicAssignment, quick?: DailyRating | null, note?: string | null) => {
     const rating = quick !== undefined ? quick : draftRating;
     const noteText = note !== undefined ? note : quick !== undefined ? a.teacher_notes ?? null : draftNotes.trim() || null;
@@ -2531,6 +2579,21 @@ export default function QuranAssignmentsPage() {
                       </p>
                       <RecitationHistory entries={recitationLogFor(a.student_id, log)} />
                     </div>
+
+                    {/* For work entered by mistake. Kept out of the way, at the bottom of the open row, and it asks first. */}
+                    {!(isDemo && isDemoPlanLesson(a.id)) && (
+                      <div className="pt-3 border-t border-surface-border">
+                        {deleteError && editingId === a.id && <p className="text-[12px] text-status-error-text mb-2">{deleteError}</p>}
+                        <button
+                          type="button"
+                          onClick={() => deleteAssignment(a)}
+                          disabled={deletingId === a.id}
+                          className="text-[13px] font-semibold text-red-700 dark:text-red-300 hover:underline disabled:opacity-50"
+                        >
+                          {deletingId === a.id ? tr("Deleting…") : tr("Delete this assignment")}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </li>

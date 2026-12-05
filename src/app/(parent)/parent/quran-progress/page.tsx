@@ -103,7 +103,7 @@ export default function ParentQuranProgressPage() {
       });
   }, [mode, child, focus]);
 
-  const assignments = mode === "demo" ? baseAssignments.map((a) => withOverride(a, overrides)) : baseAssignments;
+  const assignments = mode === "demo" ? baseAssignments.filter((a) => !overrides[a.id]?.deleted).map((a) => withOverride(a, overrides)) : baseAssignments;
   const log = mode === "demo" ? demoLog : realLog;
 
   if (mode === "loading" || !child) {
