@@ -10,6 +10,7 @@ import { StudentPinForm } from "@/components/StudentPinForm";
 import { WeeklyEmailsSwitch } from "@/components/WeeklyEmailsSwitch";
 import { labels, phrase } from "@/lib/i18n/phrases";
 import { useLanguage } from "@/components/LanguageProvider";
+import { InstallRow } from "@/components/InstallApp";
 
 /**
  * Your account, for every role: who you are, your password, the privacy
@@ -171,6 +172,7 @@ export default function AccountPage() {
           {info?.role === "parent" && <WeeklyEmailsSwitch />}
 
           <section className="card-quiet divide-y divide-surface-border">
+            <InstallRow />
             {role !== "student" && <Row href="/change-password" label={tr("Change password")} />}
             <Row href="/privacy" label={tr("Privacy policy")} />
             <Row href="/terms" label={tr("Terms of Service")} />

@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { SchoolSwitcher } from "@/components/SchoolSwitcher";
-import { InstallBanner, InstallMenuItem } from "@/components/InstallApp";
+import { InstallBanner, InstallMenuItem, InstallRow } from "@/components/InstallApp";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useDemoUser } from "@/hooks/useDemoUser";
 import { useMyName } from "@/hooks/useMyName";
@@ -245,6 +245,7 @@ export function SidebarNav({ items, roleKey, userName, portalLinks }: SidebarNav
                 </Link>
               );
             })}
+            <InstallRow variant="sheet" />
           </div>
         </>
       )}

@@ -112,6 +112,39 @@ export function InstallMenuItem() {
 }
 
 /**
+ * "Add to home screen" as a row in a list of links (the Account page, for
+ * every role) and in the phone's More sheet: somewhere it can always be found
+ * after the card on phones has been closed.
+ */
+export function InstallRow({ variant = "account" }: { variant?: "account" | "sheet" }) {
+  const { tr } = useLanguage();
+  const { kind, add, steps, closeSteps } = useAdd();
+  if (kind === "none") return null;
+  return (
+    <>
+      <button
+        type="button"
+        onClick={add}
+        className={
+          variant === "sheet"
+            ? "w-full flex items-center gap-3 min-h-11 px-3 rounded-2xl text-sm font-medium text-ink hover:bg-brand-navy/5 transition-colors active:scale-[.99]"
+            : "w-full flex items-center justify-between gap-3 px-5 py-3.5 text-[14px] font-semibold text-ink hover:bg-surface-bg-warm transition text-start"
+        }
+      >
+        <span className="flex items-center gap-3">
+          <span className={variant === "sheet" ? "w-7 h-7 grid place-items-center text-brand-navy dark:text-brand-gold" : "text-brand-navy dark:text-brand-gold"}>
+            <PhoneIcon size={variant === "sheet" ? 22 : 18} />
+          </span>
+          {tr("Add to home screen")}
+        </span>
+        {variant === "account" && <span aria-hidden className="text-ink-muted">›</span>}
+      </button>
+      {steps && <HomeScreenSteps android={kind === "android"} onClose={closeSteps} />}
+    </>
+  );
+}
+
+/**
  * A card above the tab bar on phones, offering the same. Closing it keeps it
  * away for a month; the menu item is always there.
  */
