@@ -57,6 +57,7 @@ const ACTION_LABEL: Record<string, string> = {
   "juz_test.cancelled": "Juz test cancelled",
   "assignment.deleted": "Assignment deleted",
   "fee.deleted": "Fee deleted",
+  "fee.payment_recorded": "Payment recorded",
   "fee.payment_taken_back": "Payment taken back",
   "account.changed": "Account changed",
   "account.switched_off": "Account switched off",

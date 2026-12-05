@@ -916,6 +916,42 @@ create policy "Parents can read own children fees" on fees
   );
 
 -- ══════════════════════════════════════
+-- Fee payments (the history behind each fee's running total)
+-- One line per payment that comes in: when, how, how much, and a receipt
+-- number. A payment taken back is a negative line. The office checks a day's
+-- lines against the card machine's own report.
+-- ══════════════════════════════════════
+create table if not exists fee_payments (
+  id          uuid primary key default gen_random_uuid(),
+  receipt_no  bigint generated always as identity,
+  fee_id      uuid not null references fees(id) on delete cascade,
+  student_id  uuid not null references students(id) on delete cascade,
+  school_id   uuid not null references schools(id) on delete cascade,
+  amount      numeric(10,2) not null check (amount <> 0),
+  method      text not null default 'cash' check (method in ('cash', 'debit', 'credit', 'etransfer', 'cheque', 'other')),
+  received_on date not null default current_date,
+  reference   text,
+  note        text,
+  recorded_by uuid references profiles(id) on delete set null,
+  created_at  timestamptz default now()
+);
+create index if not exists fee_payments_school_day on fee_payments (school_id, received_on);
+create index if not exists fee_payments_fee on fee_payments (fee_id);
+alter table fee_payments enable row level security;
+drop policy if exists "Admins can manage fee payments" on fee_payments;
+create policy "Admins can manage fee payments" on fee_payments
+  for all using (
+    school_id in (select school_id from profiles where id = auth.uid() and role = 'admin')
+  );
+drop policy if exists "Parents can read own children fee payments" on fee_payments;
+create policy "Parents can read own children fee payments" on fee_payments
+  for select using (
+    student_id in (
+      select student_id from parent_students where parent_id = auth.uid()
+    )
+  );
+
+-- ══════════════════════════════════════
 -- Subject Grades (report cards)
 -- ══════════════════════════════════════
 create table if not exists subject_grades (

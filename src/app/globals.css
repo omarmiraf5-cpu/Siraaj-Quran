@@ -1178,20 +1178,30 @@ body {
 
 .segmented {
   display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   gap: 2px;
   padding: 3px;
   border-radius: 999px;
   background: #fff;
   border: 1px solid #E4E2DC;
 }
+.segmented::-webkit-scrollbar { display: none; }
 .segmented-opt {
   position: relative;
+  flex: none;
+  white-space: nowrap;
   min-height: 36px;
   padding: 0 0.9rem;
   border-radius: 999px;
   font-size: 13px;
   font-weight: 600;
   color: var(--c-ink-muted);
+}
+/* Five options still fit a small phone's width; past that the row scrolls. */
+@media (max-width: 420px) {
+  .segmented-opt { padding: 0 0.45rem; font-size: 12.5px; }
 }
 .segmented-on { color: #fff; }
 .segmented-pill {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { pillSpring } from "@/lib/motion-config";
 
@@ -24,9 +24,17 @@ export function SegmentedControl<T extends string | number>({
 }) {
   const reduce = useReducedMotion();
   const group = useId();
+  const box = useRef<HTMLDivElement>(null);
+  // When there are more options than fit a phone's width the row scrolls
+  // sideways; the chosen one is kept in view.
+  useEffect(() => {
+    const el = box.current;
+    if (!el || el.scrollWidth <= el.clientWidth + 1) return;
+    el.querySelector<HTMLElement>('[aria-selected="true"], [aria-checked="true"]')?.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }, [value]);
   const itemRole = role === "tablist" ? "tab" : "radio";
   return (
-    <div role={role} aria-label={label} className="segmented">
+    <div ref={box} role={role} aria-label={label} className="segmented">
       {options.map((opt) => {
         const on = opt.value === value;
         return (

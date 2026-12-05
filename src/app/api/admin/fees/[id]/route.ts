@@ -2,28 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { audit } from "@/lib/audit";
+import { adminFor } from "@/lib/adminFor";
 import type { Db } from "@/lib/attendanceServer";
 
 // Putting right a fee or a payment entered by mistake. A payment is kept as a
-// running total on its fee (there is no separate list of payments), so taking
+// running total on its fee (with a line in its payment history), so taking
 // one back means taking that amount off the total, and deleting a fee takes
 // the payments recorded on it too. Admins only; the database's own rules also
 // keep each admin to their own school's fees. Both are written to the audit log.
-
-type Who = { id: string; full_name: string | null; school_id: string };
-
-async function adminFor(): Promise<{ who: Who } | { error: NextResponse }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
-  const { data: me } = await supabase.from("profiles").select("role, school_id, full_name").eq("id", user.id).maybeSingle();
-  if (!me || me.role !== "admin" || !me.school_id) {
-    return { error: NextResponse.json({ error: "Only an admin can change fees." }, { status: 403 }) };
-  }
-  return { who: { id: user.id, full_name: me.full_name ?? null, school_id: me.school_id } };
-}
 
 const money = (n: number) => `$${Number(n).toFixed(2)}`;
 
@@ -54,6 +40,19 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const status = amountPaid >= due ? "paid" : amountPaid > 0 ? "partial" : "due";
     const { error } = await supabase.from("fees").update({ amount_paid: amountPaid, status }).eq("id", id);
     if (error) throw error;
+
+    // Kept in the payment history too, as a negative line, so a day's money
+    // still adds up. If the history table isn't there yet, that's skipped.
+    await supabase.from("fee_payments").insert({
+      fee_id: fee.id,
+      student_id: fee.student_id,
+      school_id: found.who.school_id,
+      amount: -Math.round(takeBack * 100) / 100,
+      method: "other",
+      received_on: typeof body?.received_on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.received_on) ? body.received_on : new Date().toISOString().slice(0, 10),
+      note: "Taken back",
+      recorded_by: found.who.id,
+    });
 
     const admin = createAdminClient() as unknown as Db;
     const { data: student } = await admin.from("students").select("full_name").eq("id", fee.student_id).maybeSingle();

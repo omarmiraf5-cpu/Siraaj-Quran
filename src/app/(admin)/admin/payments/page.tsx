@@ -35,11 +35,26 @@ import { SegmentedControl } from "@/components/SegmentedControl";
 import { phrase } from "@/lib/i18n/phrases";
 import { useToast } from "@/components/Toast";
 import { readCache, patchCache } from "@/lib/pageCache";
+import { TakingsPanel } from "@/components/TakingsPanel";
+import { useSchoolBranding } from "@/hooks/useSchoolBranding";
+import {
+  PAY_METHODS,
+  FEE_PAYMENT_COLUMNS,
+  DEMO_FEE_PAYMENTS_KEY,
+  ledgerMissing,
+  methodLabel,
+  methodTakesReference,
+  paymentFromRow,
+  openReceipt,
+  type FeePayment,
+  type PayMethod,
+} from "@/lib/feePayments";
 
-type Tab = "overview" | "fees" | "salaries" | "expenses";
+type Tab = "overview" | "fees" | "takings" | "salaries" | "expenses";
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "overview", get label() { return phrase("Overview"); } },
   { id: "fees", get label() { return phrase("Fees"); } },
+  { id: "takings", get label() { return phrase("Takings"); } },
   { id: "salaries", get label() { return phrase("Salaries"); } },
   { id: "expenses", get label() { return phrase("Expenses"); } },
 ];
@@ -68,7 +83,7 @@ export default function AdminPaymentsPage() {
   useEffect(() => {
     try {
       const saved = localStorage.getItem(TAB_KEY);
-      if (saved === "fees" || saved === "salaries" || saved === "expenses") setTab(saved);
+      if (saved === "fees" || saved === "takings" || saved === "salaries" || saved === "expenses") setTab(saved);
     } catch {
       /* private mode */
     }
@@ -100,6 +115,13 @@ export default function AdminPaymentsPage() {
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
   const [takeBack, setTakeBack] = useState("");
+  const branding = useSchoolBranding();
+  // The history of payments behind the fees' running totals.
+  const [payments, setPayments] = useState<FeePayment[]>([]);
+  const [ledgerOn, setLedgerOn] = useState(true);
+  const [payMethod, setPayMethod] = useState<PayMethod>("debit");
+  const [payDate, setPayDate] = useState(todayIso());
+  const [payRef, setPayRef] = useState("");
   const [fixing, setFixing] = useState(false);
   // A school of a few hundred has a few hundred charges a term: the list is
   // searched and narrowed rather than scrolled.
@@ -132,6 +154,30 @@ export default function AdminPaymentsPage() {
     patchCache<PaymentsSnapshot>(SNAPSHOT_KEY, { fees: list });
   };
 
+  const loadRealPayments = async () => {
+    const { data, error } = await supabase
+      .from("fee_payments")
+      .select(FEE_PAYMENT_COLUMNS)
+      .order("received_on", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(3000);
+    if (error) {
+      // Just "the table isn't there yet": payments still work, without history.
+      if (ledgerMissing(error)) setLedgerOn(false);
+      return;
+    }
+    setLedgerOn(true);
+    setPayments((data ?? []).map(paymentFromRow));
+  };
+
+  // Demo: the history lives on this device, like the rest of the demo data.
+  const addDemoPayment = (list: FeePayment[], line: Omit<FeePayment, "id" | "receiptNo" | "createdAt">): FeePayment[] => {
+    const receiptNo = list.reduce((m, p) => Math.max(m, p.receiptNo ?? 1000), 1000) + 1;
+    const next = [{ ...line, id: `local-pay-${Date.now()}-${list.length}`, receiptNo, createdAt: new Date().toISOString() }, ...list];
+    writeDemoStore(DEMO_FEE_PAYMENTS_KEY, next);
+    return next;
+  };
+
   useEffect(() => {
     const load = async () => {
       const user = await sessionUser(supabase);
@@ -143,6 +189,7 @@ export default function AdminPaymentsPage() {
         setCreated(c);
         setOverrides(o);
         setFees(allFees(c, o));
+        setPayments(readDemoStore<FeePayment[]>(DEMO_FEE_PAYMENTS_KEY, []));
         setStudents(
           allStudents(
             readDemoStore(DEMO_CREATED_STUDENTS_KEY, []),
@@ -163,6 +210,7 @@ export default function AdminPaymentsPage() {
       patchCache<PaymentsSnapshot>(SNAPSHOT_KEY, { schoolId: profile?.school_id ?? null });
       await Promise.all([
         loadRealFees(),
+        loadRealPayments(),
         loadRealStudents().then((list) => {
           setStudents(list);
           patchCache<PaymentsSnapshot>(SNAPSHOT_KEY, { students: list });
@@ -233,7 +281,8 @@ export default function AdminPaymentsPage() {
     // More than is owed is refused, not quietly cut down: the desk has
     // either mistyped or taken too much, and either way should know.
     if (!amount || amount < 0 || amount > fee.amountDue - fee.amountPaid || paying) return;
-    const amountPaid = fee.amountPaid + amount;
+    const amountPaid = Math.round((fee.amountPaid + amount) * 100) / 100;
+    const reference = methodTakesReference(payMethod) && payRef.trim() ? payRef.trim() : null;
     setPayError(null);
 
     if (isDemo) {
@@ -241,36 +290,48 @@ export default function AdminPaymentsPage() {
       setOverrides(next);
       writeDemoStore(DEMO_FEE_OVERRIDES_KEY, next);
       setFees(allFees(created, next));
-      setOpenId(null);
+      setPayments(addDemoPayment(payments, { feeId: fee.id, studentId: fee.studentId, amount, method: payMethod, receivedOn: payDate, reference, note: null }));
       setPayAmount("");
+      setPayRef("");
       toast.success(tr("Payment of {amount} recorded for {name}.", { amount: money(amount), name: studentName(fee.studentId) }));
       return;
     }
 
     setPaying(true);
     try {
-      const { error } = await supabase
-        .from("fees")
-        .update({
-          amount_paid: amountPaid,
-          status: feeStatus({ amountDue: fee.amountDue, amountPaid }),
-        })
-        .eq("id", fee.id);
-      if (error) throw error;
-      await loadRealFees();
-      setOpenId(null);
+      const res = await fetch(`/api/admin/fees/${fee.id}/payments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ amount, method: payMethod, received_on: payDate, reference: reference ?? undefined }),
+      });
+      if (!res.ok) {
+        const out = (await res.json().catch(() => ({}))) as { error?: string };
+        throw Object.assign(new Error(out.error ?? ""), { fromServer: res.status < 500 && Boolean(out.error) });
+      }
+      await Promise.all([loadRealFees(), loadRealPayments()]);
+      // Stays open, so the new line and its receipt are right there.
       setPayAmount("");
+      setPayRef("");
+      setPayDate(todayIso());
       toast.success(tr("Payment of {amount} recorded for {name}.", { amount: money(amount), name: studentName(fee.studentId) }));
-    } catch {
+    } catch (e) {
       // The form stays open with the amount still in it, ready to retry.
-      const message = navigator.onLine
-        ? tr("The payment wasn't saved. Please try again.")
-        : tr("You're offline. The payment wasn't saved — try again when you have signal.");
+      const message =
+        e instanceof Error && (e as Error & { fromServer?: boolean }).fromServer
+          ? tr(e.message)
+          : navigator.onLine
+            ? tr("The payment wasn't saved. Please try again.")
+            : tr("You're offline. The payment wasn't saved — try again when you have signal.");
       setPayError(message);
       toast.error(message);
     } finally {
       setPaying(false);
     }
+  };
+
+  const showReceipt = (p: FeePayment, fee: DemoFee) => {
+    const ok = openReceipt({ tr, schoolName: branding.name, payment: p, student: studentName(fee.studentId), description: fee.description, balance: fee.amountDue - fee.amountPaid });
+    if (!ok) toast.error(tr("Your browser blocked the receipt window. Allow pop-ups for this site and try again."));
   };
 
   // Putting right a mistake. A payment is a running total on its fee, so taking
@@ -290,10 +351,11 @@ export default function AdminPaymentsPage() {
         setOverrides(next);
         writeDemoStore(DEMO_FEE_OVERRIDES_KEY, next);
         setFees(allFees(created, next));
+        setPayments(addDemoPayment(payments, { feeId: fee.id, studentId: fee.studentId, amount: -amount, method: "other", receivedOn: todayIso(), reference: null, note: "Taken back" }));
       } else {
-        const res = await fetch(`/api/admin/fees/${fee.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ take_back: amount }) });
+        const res = await fetch(`/api/admin/fees/${fee.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ take_back: amount, received_on: todayIso() }) });
         if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "Couldn't take that back. Please try again.");
-        await loadRealFees();
+        await Promise.all([loadRealFees(), loadRealPayments()]);
       }
       setOpenId(null);
       setTakeBack("");
@@ -328,10 +390,13 @@ export default function AdminPaymentsPage() {
           writeDemoStore(DEMO_FEE_OVERRIDES_KEY, next);
           setFees(allFees(created, next));
         }
+        const kept = payments.filter((p) => p.feeId !== fee.id);
+        setPayments(kept);
+        writeDemoStore(DEMO_FEE_PAYMENTS_KEY, kept);
       } else {
         const res = await fetch(`/api/admin/fees/${fee.id}`, { method: "DELETE" });
         if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "Couldn't delete that fee. Please try again.");
-        await loadRealFees();
+        await Promise.all([loadRealFees(), loadRealPayments()]);
       }
       setOpenId(null);
       toast.success(tr("Fee deleted."));
@@ -417,6 +482,15 @@ export default function AdminPaymentsPage() {
       />
 
       {tab === "overview" && <FinanceOverview isDemo={isDemo} fees={fees} students={students} feesReady={ready} />}
+      {tab === "takings" && ready && (
+        <TakingsPanel
+          ledgerOn={ledgerOn}
+          payments={payments}
+          fees={fees}
+          studentName={studentName}
+          schoolName={branding.name}
+        />
+      )}
       {tab === "salaries" && ready && <SalariesPanel isDemo={isDemo} schoolId={schoolId} userId={userId} />}
       {tab === "expenses" && ready && <ExpensesPanel isDemo={isDemo} schoolId={schoolId} userId={userId} />}
 
@@ -631,6 +705,54 @@ export default function AdminPaymentsPage() {
                                   </p>
                                 )}
                               </div>
+                              <div>
+                                <span className="block text-xs font-semibold text-ink mb-1.5">{tr("Paid by")}</span>
+                                <div className="flex flex-wrap gap-1.5" role="group" aria-label={tr("Paid by")}>
+                                  {PAY_METHODS.map((m) => (
+                                    <button
+                                      key={m}
+                                      type="button"
+                                      aria-pressed={payMethod === m}
+                                      onClick={() => setPayMethod(m)}
+                                      className={`rounded-full px-3 py-1.5 text-[12.5px] font-semibold border transition ${
+                                        payMethod === m
+                                          ? "bg-emerald-700 text-white border-emerald-700"
+                                          : "bg-surface-card border-surface-border text-ink-muted hover:text-ink"
+                                      }`}
+                                    >
+                                      {methodLabel(m)}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label htmlFor="pay-date" className="block text-xs font-semibold text-ink mb-1.5">{tr("Date received")}</label>
+                                  <input
+                                    id="pay-date"
+                                    type="date"
+                                    value={payDate}
+                                    max={todayIso()}
+                                    onChange={(e) => setPayDate(e.target.value || todayIso())}
+                                    className="w-full bg-surface-card border border-surface-border rounded-xl px-3 py-2.5 text-sm text-ink focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600/40 transition"
+                                  />
+                                </div>
+                                {methodTakesReference(payMethod) && (
+                                  <div>
+                                    <label htmlFor="pay-ref" className="block text-xs font-semibold text-ink mb-1.5">
+                                      {payMethod === "cheque" ? tr("Cheque number (optional)") : tr("Approval or reference no. (optional)")}
+                                    </label>
+                                    <input
+                                      id="pay-ref"
+                                      type="text"
+                                      value={payRef}
+                                      maxLength={80}
+                                      onChange={(e) => setPayRef(e.target.value)}
+                                      className="w-full bg-surface-card border border-surface-border rounded-xl px-3 py-2.5 text-sm text-ink focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600/40 transition"
+                                    />
+                                  </div>
+                                )}
+                              </div>
                               {payError && <p className="text-[12px] text-status-error-text">{payError}</p>}
                               <div className="flex items-center gap-2">
                                 <button
@@ -651,6 +773,43 @@ export default function AdminPaymentsPage() {
                               </div>
                             </>
                           )}
+
+                          {/* The payments behind this fee's total, each with a receipt. */}
+                          {ledgerOn && (() => {
+                            const logged = payments.filter((p) => p.feeId === f.id);
+                            const earlier = Math.round((f.amountPaid - logged.reduce((t, p) => t + p.amount, 0)) * 100) / 100;
+                            if (logged.length === 0 && earlier <= 0.004) return null;
+                            return (
+                              <div className="pt-3 border-t border-surface-border">
+                                <p className="text-xs font-semibold text-ink mb-1.5">{tr("Payments on this fee")}</p>
+                                <ul className="divide-y divide-surface-border">
+                                  {logged.map((p) => (
+                                    <li key={p.id} className="py-2 flex items-center gap-2 text-[13px]">
+                                      <div className="min-w-0 flex-1">
+                                        <p className="font-semibold text-ink">
+                                          <span dir="ltr" className={p.amount < 0 ? "text-red-700 dark:text-red-300" : ""}>{p.amount < 0 ? "−" : ""}{money(Math.abs(p.amount))}</span>
+                                          <span className="font-normal text-ink-muted"> · {p.amount < 0 ? tr("Taken back") : methodLabel(p.method)}</span>
+                                        </p>
+                                        <p className="text-[11.5px] text-ink-muted [overflow-wrap:anywhere]">
+                                          {p.receivedOn}{p.reference ? ` · ${p.reference}` : ""}{p.receiptNo ? ` · ${tr("Receipt no.")} ${p.receiptNo}` : ""}
+                                        </p>
+                                      </div>
+                                      {p.amount > 0 && (
+                                        <button type="button" onClick={() => showReceipt(p, f)} className="flex-shrink-0 text-[12.5px] font-semibold px-3 py-1.5 rounded-lg border border-surface-border bg-surface-card hover:bg-surface-bg-warm">
+                                          {tr("Receipt")}
+                                        </button>
+                                      )}
+                                    </li>
+                                  ))}
+                                  {earlier > 0.004 && (
+                                    <li className="py-2 text-[12.5px] text-ink-muted">
+                                      {tr("{amount} paid earlier, before payments were listed here.", { amount: money(earlier) })}
+                                    </li>
+                                  )}
+                                </ul>
+                              </div>
+                            );
+                          })()}
 
                           {/* For a charge or a payment entered by mistake. */}
                           <div className="pt-3 border-t border-surface-border space-y-3">
