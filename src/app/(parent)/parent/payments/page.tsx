@@ -94,15 +94,16 @@ export default function ParentPaymentsPage() {
         title={t("nav.payments")}
         meta={
           outstanding > 0
-            ? [{ text: `${money(outstanding)} ${t("common.outstanding").toLowerCase()}`, tone: "amber" as const }]
+            ? [{ text: `${money(outstanding)} ${t("parent.payments.remainingBalance").toLowerCase()}`, tone: "amber" as const }]
             : [{ text: t("common.allPaidUp"), tone: "green" as const }]
         }
       />
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" data-section="balances">
-        <StatTile value={money(balance.old)} label={t("parent.payments.oldBalance")} sub={t("parent.payments.fromEarlierMonths")} />
-        <StatTile value={money(balance.monthOwed)} label={t("parent.payments.monthlyBalance")} sub={t("parent.payments.owedThisMonth")} />
-        <StatTile value={money(balance.outstanding)} label={t("parent.payments.outstandingBalance")} sub={t("parent.payments.oldPlusMonthly")} />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-section="balances">
+        <StatTile value={money(balance.old)} label={t("parent.payments.outstandingBalance")} sub={t("parent.payments.fromEarlierMonths")} />
+        <StatTile value={money(balance.monthBilled)} label={t("parent.payments.currentMonthFee")} sub={t("parent.payments.billedThisMonth")} />
+        <StatTile value={money(balance.monthPaid)} label={t("parent.payments.amountPaid")} sub={t("parent.payments.paidThisMonth")} />
+        <StatTile value={money(balance.outstanding)} label={t("parent.payments.remainingBalance")} sub={t("common.stillOwed")} />
       </div>
       <p className="text-[12px] text-ink-muted px-1" dir="auto">
         {money(paid)} {t("common.paid").toLowerCase()} · {money(billed)} {t("common.billed").toLowerCase()} · {countLabel("{count} charge|{count} charges", fees.length, `${fees.length} ${t("common.charges")}`)}
@@ -113,12 +114,12 @@ export default function ParentPaymentsPage() {
         <SectionCard title={t("parent.payments.byChild")}>
           <ul className="divide-y divide-surface-border -my-1" data-section="by-child">
             {perChild.map((b) => (
-              <li key={b.studentId} className="py-3 flex items-center justify-between gap-3">
+              <li key={b.studentId} className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3">
                 <p className="text-[13px] font-semibold text-ink [overflow-wrap:anywhere]">{childName(b.studentId)}</p>
-                <p className="text-[12px] text-ink-muted text-end" dir="ltr">
-                  {t("parent.payments.oldBalance")} {money(b.old)} · {t("parent.payments.monthlyBalance")} {money(b.monthOwed)} ·{" "}
+                <p className="text-[12px] text-ink-muted sm:text-end" dir="ltr">
+                  {t("parent.payments.outstandingBalance")} {money(b.old)} · {t("parent.payments.currentMonthFee")} {money(b.monthBilled)} · {t("parent.payments.amountPaid")} {money(b.monthPaid)} ·{" "}
                   <span className={`font-semibold ${b.outstanding > 0 ? "text-red-800 dark:text-red-300" : "text-ink"}`}>
-                    {t("parent.payments.outstandingBalance")} {money(b.outstanding)}
+                    {t("parent.payments.remainingBalance")} {money(b.outstanding)}
                   </span>
                 </p>
               </li>

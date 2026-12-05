@@ -13,8 +13,12 @@ import { useLanguage } from "@/components/LanguageProvider";
 import { phrase } from "@/lib/i18n/phrases";
 
 // The office's money on one page: fees, salaries and expenses — for a month
-// and in all — and what families owe: the old balance, the month's fees,
-// and the outstanding balance, school-wide and student by student.
+// and in all — and what families owe: the outstanding balance, the month's fee,
+// and the remaining balance, school-wide and student by student.
+
+// Whole dollars show without cents, like the school's own sheet.
+const m = (n: number) => (Number.isInteger(n) ? `$${n.toLocaleString("en-US")}` : money(n));
+const fig = "py-2 px-0.5 sm:px-2 text-end tabular-nums whitespace-nowrap text-[11px] sm:text-[13px]";
 
 interface Dated {
   amount: number;
@@ -95,7 +99,7 @@ export function FinanceOverview({
       )}
 
       <SectionCard title={tr("{month} totals", { month: monthLabel(month) })} note={tr("money in and out")}>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3" data-section="month-totals">
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3" data-section="month-totals">
           <StatTile value={money(school.monthPaid)} label={tr("Fees")} sub={tr("paid of {amount} billed", { amount: money(school.monthBilled) })} />
           <StatTile value={money(salariesMonth)} label={tr("Salaries")} sub={tr("paid to staff")} />
           <StatTile value={money(expensesMonth)} label={tr("Expenses")} sub={tr("spent")} />
@@ -104,7 +108,7 @@ export function FinanceOverview({
       </SectionCard>
 
       <SectionCard title={tr("All-time totals")} note={tr("since records began")}>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3" data-section="all-totals">
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3" data-section="all-totals">
           <StatTile value={money(collected)} label={tr("Fees collected")} sub={tr("of {amount} billed", { amount: money(sum(fees.map((f) => f.amountDue))) })} />
           <StatTile value={money(salariesAll)} label={tr("Salaries")} sub={tr("{count} payments", { count: salaries.length })} />
           <StatTile value={money(expensesAll)} label={tr("Expenses")} sub={tr("{count} records", { count: expenses.length })} />
@@ -113,10 +117,11 @@ export function FinanceOverview({
       </SectionCard>
 
       <SectionCard title={tr("Fee balances")} note={tr("as of {month}", { month: monthLabel(month) })}>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" data-section="balances">
-          <StatTile value={money(school.old)} label={tr("Old balance")} sub={tr("unpaid from before {month}", { month: monthLabel(month) })} />
-          <StatTile value={money(school.monthOwed)} label={tr("Monthly balance")} sub={tr("still owed for {month}", { month: monthLabel(month) })} />
-          <StatTile value={money(school.outstanding)} label={tr("Outstanding")} sub={tr("old + monthly")} />
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3" data-section="balances">
+          <StatTile value={money(school.old)} label={tr("Outstanding balance")} sub={tr("unpaid from before {month}", { month: monthLabel(month) })} />
+          <StatTile value={money(school.monthBilled)} label={tr("Current month fee")} sub={tr("billed for {month}", { month: monthLabel(month) })} />
+          <StatTile value={money(school.monthPaid)} label={tr("Amount paid")} sub={tr("paid toward {month}", { month: monthLabel(month) })} />
+          <StatTile value={money(school.outstanding)} label={tr("Remaining balance")} sub={tr("still owed")} />
         </div>
         {school.upcoming > 0 && (
           <p className="mt-3 text-[12px] text-ink-muted">
@@ -136,31 +141,40 @@ export function FinanceOverview({
             {shown.length === 0 ? (
               <EmptyNote>{tr("Every student is paid up.")}</EmptyNote>
             ) : (
-              <div className="overflow-x-auto -mx-1">
-                <table className="w-full text-[13px]" data-section="by-student">
+              <div className="overflow-x-auto -mx-1 px-1">
+                <table className="w-full table-fixed border-collapse text-[13px]" data-section="by-student">
+                  <colgroup>
+                    <col className="w-[20%] min-[385px]:w-[23%]" />
+                    <col className="w-[20%] min-[385px]:w-[19.25%]" />
+                    <col className="w-[20%] min-[385px]:w-[19.25%]" />
+                    <col className="w-[20%] min-[385px]:w-[19.25%]" />
+                    <col className="w-[20%] min-[385px]:w-[19.25%]" />
+                  </colgroup>
                   <thead>
-                    <tr className="text-[11px] uppercase tracking-wide text-ink-muted">
-                      <th className="text-start font-semibold py-2 px-1">{tr("Student")}</th>
-                      <th className="text-end font-semibold py-2 px-1">{tr("Old")}</th>
-                      <th className="text-end font-semibold py-2 px-1">{tr("This month")}</th>
-                      <th className="text-end font-semibold py-2 px-1">{tr("Outstanding")}</th>
+                    <tr className="text-[8px] min-[385px]:text-[9px] min-[400px]:text-[10.5px] sm:text-[11.5px] tracking-tight sm:tracking-normal leading-tight text-ink-muted">
+                      <th className="text-start font-bold py-2 px-0.5 sm:px-2 [overflow-wrap:anywhere]">{tr("Student's name")}</th>
+                      <th className="text-end font-bold py-2 px-0.5 sm:px-2 [overflow-wrap:anywhere]">{tr("Outstanding balance")}</th>
+                      <th className="text-end font-bold py-2 px-0.5 sm:px-2 [overflow-wrap:anywhere]">{tr("Current month fee")}</th>
+                      <th className="text-end font-bold py-2 px-0.5 sm:px-2 [overflow-wrap:anywhere]">{tr("Amount paid")}</th>
+                      <th className="text-end font-bold py-2 px-0.5 sm:px-2 [overflow-wrap:anywhere]">{tr("Remaining balance")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-surface-border">
                     {shown.map((r) => (
                       <tr key={r.studentId}>
-                        <td className="py-2 px-1">
+                        <td className="py-2 px-1 sm:px-2">
                           <span className="flex items-center gap-2 min-w-0">
-                            <span className="w-7 h-7 rounded-lg bg-brand-navy/10 text-brand-navy dark:text-brand-gold flex items-center justify-center font-bold text-[10px] flex-shrink-0">
+                            <span className="hidden xl:flex w-7 h-7 rounded-lg bg-brand-navy/10 text-brand-navy dark:text-brand-gold items-center justify-center font-bold text-[10px] flex-shrink-0">
                               {initials(name(r.studentId))}
                             </span>
-                            <span className="font-semibold text-ink [overflow-wrap:anywhere]">{name(r.studentId)}</span>
+                            <span className="font-semibold text-ink text-[10px] min-[400px]:text-[11.5px] sm:text-[13px] [overflow-wrap:anywhere]">{name(r.studentId)}</span>
                           </span>
                         </td>
-                        <td className="py-2 px-1 text-end tabular-nums text-ink-body" dir="ltr">{money(r.old)}</td>
-                        <td className="py-2 px-1 text-end tabular-nums text-ink-body" dir="ltr">{money(r.monthOwed)}</td>
-                        <td className={`py-2 px-1 text-end tabular-nums font-semibold ${r.outstanding > 0 ? "text-red-800 dark:text-red-300" : "text-ink"}`} dir="ltr">
-                          {money(r.outstanding)}
+                        <td className={`${fig} text-ink-body`} dir="ltr">{m(r.old)}</td>
+                        <td className={`${fig} text-ink-body`} dir="ltr">{m(r.monthBilled)}</td>
+                        <td className={`${fig} text-ink-body`} dir="ltr">{m(r.monthPaid)}</td>
+                        <td className={`${fig} font-semibold ${r.outstanding > 0 ? "text-red-800 dark:text-red-300" : "text-ink"}`} dir="ltr">
+                          {m(r.outstanding)}
                         </td>
                       </tr>
                     ))}
@@ -180,7 +194,7 @@ export function FinanceOverview({
           </>
         )}
         <p className="mt-3 text-[11px] text-ink-muted">
-          {tr("A charge counts in the month it's due. Anything still unpaid from earlier months is the old balance.")}
+          {tr("A charge counts in the month it's due. Anything still unpaid from earlier months is the outstanding balance.")}
         </p>
       </SectionCard>
     </div>

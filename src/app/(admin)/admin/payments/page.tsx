@@ -422,10 +422,10 @@ export default function AdminPaymentsPage() {
 
       {tab === "fees" && (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
             <StatTile value={money(billed)} label={tr("Billed")} sub={tr("{count} charges", { count: fees.length })} />
             <StatTile value={money(collected)} label={tr("Collected")} sub={tr("received to date")} />
-            <StatTile value={money(outstanding)} label={tr("Outstanding")} sub={tr("still owed")} />
+            <StatTile value={money(outstanding)} label={tr("Remaining balance")} sub={tr("still owed")} />
             <StatTile value={unpaidCount} label={tr("Unpaid")} sub={tr("charge|charges", { count: unpaidCount })} />
           </div>
 
@@ -490,7 +490,7 @@ export default function AdminPaymentsPage() {
           )}
 
           {ready && fees.length > 0 && (
-            <SectionCard title={tr("Payments by student")} note={tr("Old balance + this month's fee − paid = remaining")}>
+            <SectionCard title={tr("Payments by student")} note={tr("Outstanding balance + current month fee − amount paid = remaining balance")}>
               <PaymentsSheet
                 fees={fees}
                 studentName={studentName}
