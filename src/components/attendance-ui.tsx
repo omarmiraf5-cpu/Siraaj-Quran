@@ -346,7 +346,7 @@ const NOTICES_SHOWN = 2;
 
 interface Notice {
   id: string;
-  kind: "absence_streak" | "staff_absence_report" | "account_deleted" | "deletion_request" | "milestone";
+  kind: "absence_streak" | "staff_absence_report" | "account_deleted" | "deletion_request" | "milestone" | "fee_reminder";
   title: string;
   body: string;
   created_at: string;

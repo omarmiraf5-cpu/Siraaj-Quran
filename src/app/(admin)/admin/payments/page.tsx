@@ -37,6 +37,7 @@ import { phrase } from "@/lib/i18n/phrases";
 import { useToast } from "@/components/Toast";
 import { readCache, patchCache } from "@/lib/pageCache";
 import { TakingsPanel } from "@/components/TakingsPanel";
+import { FeeReminders } from "@/components/FeeReminders";
 import { buildStatement, printStatement } from "@/lib/statement";
 import { useSchoolBranding } from "@/hooks/useSchoolBranding";
 import {
@@ -595,6 +596,8 @@ export default function AdminPaymentsPage() {
               </button>
             </form>
           )}
+
+          {ready && fees.length > 0 && <FeeReminders isDemo={isDemo} fees={fees} studentName={studentName} />}
 
           {ready && fees.length > 0 && (
             <SectionCard title={tr("Payments by student")} note={tr("Outstanding balance + current month fee − amount paid = remaining balance")}>

@@ -58,6 +58,7 @@ const ACTION_LABEL: Record<string, string> = {
   "assignment.deleted": "Assignment deleted",
   "fee.deleted": "Fee deleted",
   "fee.payment_recorded": "Payment recorded",
+  "fee.reminder_sent": "Fee reminders sent",
   "fee.payment_taken_back": "Payment taken back",
   "account.changed": "Account changed",
   "account.switched_off": "Account switched off",

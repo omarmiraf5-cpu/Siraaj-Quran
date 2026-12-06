@@ -2766,7 +2766,7 @@ end $$;
 alter table notifications drop constraint if exists notifications_kind_check;
 alter table notifications add constraint notifications_kind_check
   check (kind in ('absence_streak', 'staff_absence_report', 'account_deleted', 'deletion_request', 'milestone',
-                  'attendance_mark', 'absence_report', 'exam'));
+                  'attendance_mark', 'absence_report', 'exam', 'fee_reminder'));
 
 -- A parent telling the school their child will be away: a full day, late,
 -- collected early, out and back, or several days. The child's teachers see

@@ -47,9 +47,13 @@ export function translateNotice<N extends { title: string; body: string }>(n: N)
     title = phrase("{name} is almost halfway through Juz' {juz}", { name: m[1], juz: Number(m[2]) });
   } else if ((m = n.title.match(/^(.+) reported an absence$/))) {
     title = phrase("{name} reported an absence", { name: m[1] });
+  } else if (n.title === "Fee reminder") {
+    title = phrase("Fee reminder");
   }
 
-  if ((m = n.body.match(/^(.+) was marked absent on (\d+) school days in a row, from (.+) to (.+)\. Please get in touch with the school to let them know what's happening\.$/))) {
+  if ((m = n.body.match(/^The remaining fee balance for (.+) is (\$[\d,.]+)\. If you've already paid, thank you\.$/))) {
+    body = phrase("The remaining fee balance for {names} is {amount}. If you've already paid, thank you.", { names: m[1], amount: m[2] });
+  } else if ((m = n.body.match(/^(.+) was marked absent on (\d+) school days in a row, from (.+) to (.+)\. Please get in touch with the school to let them know what's happening\.$/))) {
     body = phrase("{name} was marked absent on {count} school days in a row, from {from} to {to}. Please get in touch with the school to let them know what's happening.", {
       name: m[1], count: Number(m[2]), from: day(m[3]), to: day(m[4]),
     });

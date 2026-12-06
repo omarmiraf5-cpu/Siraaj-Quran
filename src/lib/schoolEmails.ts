@@ -115,6 +115,34 @@ export function attendanceMessage(school: string, to: ParentContact, m: MarkEmai
   };
 }
 
+/* ── Fees ── */
+
+/** "Omar", "Omar and Amina", "Omar, Amina and Yusuf". */
+export const joinNames = (names: string[]) => (names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+
+export function feeReminderMessage(school: string, to: ParentContact, children: string[], remaining: number, replyTo?: string): OutgoingEmail {
+  const greeting = greetingFor(to.name);
+  const who = joinNames(children);
+  const amount = `$${remaining.toFixed(2)}`;
+  const line = `A friendly reminder from ${school}: the remaining fee balance for ${who} is ${amount}.`;
+  const note = "If you've already paid, thank you, and please ignore this. If anything looks wrong, reply to this email.";
+  return {
+    from: EMAIL_FROM,
+    to: to.email,
+    replyTo,
+    subject: `${school}: fee reminder`,
+    text: [greeting, "", line, "", note, "", `${SITE_URL}/parent/payments`, "", school].join("\n"),
+    html: frame(
+      "Fees",
+      "A fee reminder",
+      greeting,
+      [`A friendly reminder from ${b(school)}: the remaining fee balance for ${b(who)} is ${b(amount)}.`, escapeHtml(note)],
+      { href: `${SITE_URL}/parent/payments`, label: "View payments" },
+      school,
+    ),
+  };
+}
+
 /* ── Exams ── */
 
 export interface ExamEmail {
