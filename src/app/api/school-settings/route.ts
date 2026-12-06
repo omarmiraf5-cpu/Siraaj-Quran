@@ -12,13 +12,14 @@ import { audit } from "@/lib/audit";
  * for today, and how many days before an exam parents get its reminder.
  *
  * GET           any member of the school.
- * PATCH { attendance_emails?, exams_enabled?, absence_report_cutoff?: "HH:MM" | null, exam_reminder_days?: 1–14 }   the office.
+ * PATCH { attendance_emails?, exams_enabled?, absence_report_cutoff?: "HH:MM" | null, exam_reminder_days?: 1–14, org_kind?: "school" | "youth_center" }   the office.
  */
 const settingsOf = (school: OpsContext["school"]) => ({
   attendance_emails: school.attendance_emails,
   exams_enabled: school.exams_enabled,
   absence_report_cutoff: school.absence_report_cutoff,
   exam_reminder_days: school.exam_reminder_days,
+  org_kind: school.org_kind,
 });
 
 export async function GET() {
@@ -59,6 +60,11 @@ export async function PATCH(req: NextRequest) {
     if (!okReminderDays(n)) return bad("The reminder can go 1 to 14 days before");
     patch.exam_reminder_days = n;
     said.push(`Exam reminders: ${n === 1 ? "the day before" : `${n} days before`}`);
+  }
+  if ("org_kind" in body) {
+    if (body.org_kind !== "school" && body.org_kind !== "youth_center") return bad("Choose a school or a youth center");
+    patch.org_kind = body.org_kind;
+    said.push(`Organization type: ${body.org_kind === "youth_center" ? "youth center" : "school"}`);
   }
   if (Object.keys(patch).length === 0) return bad("Nothing to change");
   const { error } = await ctx.admin.from("schools").update(patch).eq("id", ctx.me.school_id);

@@ -11,6 +11,7 @@ import { WeeklyEmailsSwitch } from "@/components/WeeklyEmailsSwitch";
 import { labels, phrase } from "@/lib/i18n/phrases";
 import { useLanguage } from "@/components/LanguageProvider";
 import { InstallRow } from "@/components/InstallApp";
+import { OrgKindSetting } from "@/components/OrgKindSetting";
 
 /**
  * Your account, for every role: who you are, your password, the privacy
@@ -168,6 +169,7 @@ export default function AccountPage() {
             {info?.email && <p className="text-[13px] text-ink-muted mt-0.5">{info.email}</p>}
           </section>
 
+          {role === "admin" && <OrgKindSetting demo={!info} />}
           {role === "student" && <StudentPinForm demo={!info} />}
           {info?.role === "parent" && <WeeklyEmailsSwitch />}
 

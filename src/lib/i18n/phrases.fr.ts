@@ -3192,4 +3192,13 @@ export const FR_PHRASES: Record<string, string | Plural> = {
   "The reminders weren't sent. Please try again.": "Les rappels n'ont pas été envoyés. Veuillez réessayer.",
   "{count} family reminded.|{count} families reminded.": "{count} famille relancée.|{count} familles relancées.",
   "{count} family|{count} families": "{count} famille|{count} familles",
+  "Members, staff and program fees.": "Membres, personnel et frais de programme.",
+  "Organization type": "Type d'organisation",
+  "Saved.": "Enregistré.",
+  "Saved. (This is the sample portal, so it only changes on this device.)": "Enregistré. (C'est le portail d'exemple : le changement ne vaut que sur cet appareil.)",
+  "Students, teachers and tuition.": "Élèves, enseignants et frais de scolarité.",
+  "This decides the words used on every screen.": "Cela détermine les mots employés sur chaque écran.",
+  "What are you setting up?": "Que mettez-vous en place ?",
+  "Youth center": "Centre de jeunesse",
+  "Youth centers need the organization-type update run in Supabase first (MyDiiwaan-Organization-Type.sql).": "Les centres de jeunesse nécessitent d'abord la mise à jour du type d'organisation dans Supabase (MyDiiwaan-Organization-Type.sql).",
 };

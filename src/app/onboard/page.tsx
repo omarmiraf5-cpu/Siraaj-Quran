@@ -6,6 +6,8 @@ import { countriesByName, countryOfTimeZone, countryTimeZones, placeLabel, timeZ
 import { createClient } from "@/lib/supabase/client";
 import { useLanguage } from "@/components/LanguageProvider";
 import { labels, phrase } from "@/lib/i18n/phrases";
+import { plainWords, type OrgKind } from "@/lib/i18n/vocabulary";
+import { OrgKindChooser } from "@/components/OrgKindChooser";
 
 type Step =
   | "welcome"
@@ -45,6 +47,8 @@ interface SchoolForm {
   timezone: string;
   /** A Qur'an school's students are in halaqas; an academic school's in grades, with halaqas inside each. */
   kind: "quran" | "academic";
+  /** A school, or a youth center that says Members and Staff where a school says Students and Teachers. */
+  orgKind: OrgKind;
   /** An academic school's sites, as typed: "North, South". */
   campuses: string;
 }
@@ -139,7 +143,7 @@ const ghostBtn =
   "px-6 py-3 rounded-2xl border border-surface-border text-ink hover:bg-surface-bg-warm transition";
 
 export default function OnboardPage() {
-  const { tr } = useLanguage();
+  const { tr, setOrgKind } = useLanguage();
   const router = useRouter();
   const [step, setStep] = useState<Step>("welcome");
   const [loading, setLoading] = useState(false);
@@ -172,6 +176,7 @@ export default function OnboardPage() {
     province: "AB",
     timezone: "America/Edmonton",
     kind: "quran",
+    orgKind: "school",
     campuses: "",
   });
   const countries = useMemo(() => countriesByName("en"), []);
@@ -439,6 +444,7 @@ export default function OnboardPage() {
             country: school.country,
             province: school.province,
             timezone: school.timezone,
+            orgKind: school.orgKind,
             ...(academic ? { organisedByGrade: true, campuses: campusList(school.campuses) } : {}),
           },
           // A login of their own keeps its password: none is sent for it.
@@ -529,6 +535,16 @@ export default function OnboardPage() {
         {step === "school" && (
           <div className="card-quiet p-8 space-y-5">
             <h2 className="text-xl font-bold text-ink">{tr("School information")}</h2>
+            <div>
+              <label className={labelClass}>{plainWords(() => tr("What are you setting up?"))}</label>
+              <OrgKindChooser
+                value={school.orgKind}
+                onChange={(kind) => {
+                  setSchool({ ...school, orgKind: kind });
+                  setOrgKind(kind);
+                }}
+              />
+            </div>
             <div>
               <label className={labelClass}>{tr("School name")}</label>
               <input

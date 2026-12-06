@@ -2,6 +2,7 @@ import { Fragment, createElement, type ReactNode } from "react";
 import type { Language } from "@/lib/i18n/translations";
 import type { Plural } from "@/lib/i18n/phrases.ar";
 import { currentLanguage } from "@/lib/i18n/current";
+import { applyVocabulary } from "@/lib/i18n/vocabulary";
 
 /*
  * The second half of the app's translations. `t("key")` covers the screens
@@ -54,7 +55,7 @@ function pluralOf(language: Language, entry: Plural, vars: PhraseVars | undefine
 
 export function translatePhrase<V extends PhraseVars | undefined>(language: Language, text: string, vars?: V): Translated<V> {
   const entry = DICTS[language]?.[text];
-  const chosen =
+  const chosen0 =
     entry === undefined
       ? text.includes("|")
         ? text.split("|")[countOf(vars) === 1 ? 0 : 1]
@@ -62,6 +63,8 @@ export function translatePhrase<V extends PhraseVars | undefined>(language: Lang
       : typeof entry === "string"
         ? entry
         : pluralOf(language, entry, vars);
+  // A youth center says Members where a school says Students (English only).
+  const chosen = language === "en" ? applyVocabulary(chosen0) : chosen0;
   if (!vars) return chosen as Translated<V>;
   const values = vars as PhraseVars;
   const plain = Object.values(values).every((v) => v === null || v === undefined || typeof v === "string" || typeof v === "number");

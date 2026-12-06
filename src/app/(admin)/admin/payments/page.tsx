@@ -39,6 +39,7 @@ import { readCache, patchCache } from "@/lib/pageCache";
 import { TakingsPanel } from "@/components/TakingsPanel";
 import { FeeReminders } from "@/components/FeeReminders";
 import { buildStatement, printStatement } from "@/lib/statement";
+import { applyVocabulary } from "@/lib/i18n/vocabulary";
 import { useSchoolBranding } from "@/hooks/useSchoolBranding";
 import {
   PAY_METHODS,
@@ -72,7 +73,7 @@ interface PaymentsSnapshot {
 }
 
 export default function AdminPaymentsPage() {
-  const { tr } = useLanguage();
+  const { tr, orgKind } = useLanguage();
   const toast = useToast();
   const supabase = createClient();
   // Last visit's fees, shown at once while they're read again.
@@ -108,6 +109,10 @@ export default function AdminPaymentsPage() {
   const [showForm, setShowForm] = useState(false);
   const [newStudent, setNewStudent] = useState("");
   const [newDescription, setNewDescription] = useState("Term 1 tuition");
+  // The suggested description says "program fees" in a youth center.
+  useEffect(() => {
+    setNewDescription((d) => (d === "Term 1 tuition" || d === "Term 1 program fees" ? applyVocabulary("Term 1 tuition", orgKind) : d));
+  }, [orgKind]);
   const [newAmount, setNewAmount] = useState("");
   const [newDueDate, setNewDueDate] = useState("");
   const [saving, setSaving] = useState(false);
@@ -270,7 +275,7 @@ export default function AdminPaymentsPage() {
 
   const resetForm = () => {
     setNewStudent("");
-    setNewDescription("Term 1 tuition");
+    setNewDescription(applyVocabulary("Term 1 tuition", orgKind));
     setNewAmount("");
     setNewDueDate("");
     setShowForm(false);

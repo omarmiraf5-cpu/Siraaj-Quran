@@ -47,6 +47,13 @@ alter table schools add column if not exists name_arabic text;
 -- as typed, or nothing.
 alter table schools add column if not exists country text not null default 'CA';
 
+-- What kind of organization this is. A youth center is called a center and
+-- its people members and staff on screen, where a school says students and
+-- teachers; everything else works the same.
+alter table schools add column if not exists org_kind text not null default 'school';
+alter table schools drop constraint if exists schools_org_kind_check;
+alter table schools add constraint schools_org_kind_check check (org_kind in ('school', 'youth_center'));
+
 -- ══════════════════════════════════════
 -- Profiles (extends auth.users)
 -- ══════════════════════════════════════

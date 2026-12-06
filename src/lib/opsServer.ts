@@ -27,6 +27,8 @@ export interface OpsContext {
     absence_report_cutoff: string | null;
     /** How many days before an exam parents get its reminder. */
     exam_reminder_days: number;
+    /** A school or a youth center: what the screens call people (Students or Members). */
+    org_kind: "school" | "youth_center";
   };
 }
 
@@ -35,13 +37,15 @@ export async function opsContext(supabase: Db, roles?: Member["role"][]): Promis
   const me = await requireMember(supabase, roles);
   if (isError(me)) return me;
   const admin = createAdminClient() as unknown as Db;
-  const [settings, school, flags, times] = await Promise.all([
+  const [settings, school, flags, times, kindRow] = await Promise.all([
     loadSchoolSettings(supabase, me.school_id),
     admin.from("schools").select("id, name, email").eq("id", me.school_id).maybeSingle(),
     // Before the update that adds them, the switches aren't there: both off.
     admin.from("schools").select("attendance_emails, exams_enabled").eq("id", me.school_id).maybeSingle(),
     // And before the one after it: no cutoff, reminders three days ahead.
     admin.from("schools").select("absence_report_cutoff, exam_reminder_days").eq("id", me.school_id).maybeSingle(),
+    // And before the one that adds organization types: every organization is a school.
+    admin.from("schools").select("org_kind").eq("id", me.school_id).maybeSingle(),
   ]);
   const cutoff = !times.error ? (times.data?.absence_report_cutoff as string | null | undefined) : null;
   const days = !times.error ? Number(times.data?.exam_reminder_days) : NaN;
@@ -58,6 +62,7 @@ export async function opsContext(supabase: Db, roles?: Member["role"][]): Promis
       exams_enabled: !flags.error && flags.data?.exams_enabled === true,
       absence_report_cutoff: cutoff ? cutoff.slice(0, 5) : null,
       exam_reminder_days: okReminderDays(days) ? days : DEFAULT_REMINDER_DAYS,
+      org_kind: !kindRow.error && kindRow.data?.org_kind === "youth_center" ? "youth_center" : "school",
     },
   };
 }

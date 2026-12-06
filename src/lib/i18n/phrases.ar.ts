@@ -3192,4 +3192,13 @@ export const AR_PHRASES: Record<string, string | Plural> = {
   "The reminders weren't sent. Please try again.": "لم تُرسَل التذكيرات. حاول مرة أخرى.",
   "{count} family reminded.|{count} families reminded.": "تم تذكير {count} أسرة.|تم تذكير {count} أسر.",
   "{count} family|{count} families": "{count} أسرة|{count} أسر",
+  "Members, staff and program fees.": "الأعضاء والموظفون ورسوم البرامج.",
+  "Organization type": "نوع المؤسسة",
+  "Saved.": "تم الحفظ.",
+  "Saved. (This is the sample portal, so it only changes on this device.)": "تم الحفظ. (هذه البوابة التجريبية، لذا يتغيّر ذلك على هذا الجهاز فقط.)",
+  "Students, teachers and tuition.": "الطلاب والمعلمون والرسوم الدراسية.",
+  "This decides the words used on every screen.": "هذا يحدد الكلمات المستخدمة في كل شاشة.",
+  "What are you setting up?": "ماذا تُنشئ؟",
+  "Youth center": "مركز شبابي",
+  "Youth centers need the organization-type update run in Supabase first (MyDiiwaan-Organization-Type.sql).": "تحتاج المراكز الشبابية إلى تشغيل تحديث نوع المؤسسة في Supabase أولًا (MyDiiwaan-Organization-Type.sql).",
 };

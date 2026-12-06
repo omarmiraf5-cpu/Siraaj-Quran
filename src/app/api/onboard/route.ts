@@ -29,6 +29,8 @@ interface OnboardingData {
     timezone: string;
     organisedByGrade?: boolean;
     campuses?: string[];
+    /** "youth_center" for a youth center; anything else is a school. */
+    orgKind?: string;
   };
   admin: { fullName: string; email: string; password: string };
   teachers: Array<{ name: string; email: string; halaqa: string }>;
@@ -217,6 +219,7 @@ export async function POST(request: NextRequest) {
     }
 
     const academic = data.school.organisedByGrade === true;
+    const youthCenter = data.school.orgKind === "youth_center";
     // Each campus once, as it was first written, whatever its capitals.
     const campusNames = academic
       ? (data.school.campuses ?? [])
@@ -232,6 +235,8 @@ export async function POST(request: NextRequest) {
       timezone: data.school.timezone,
       // Only an academic school needs the grades update to have been run.
       ...(academic ? { organised_by_grade: true } : {}),
+      // Likewise a youth center needs the organization-type update.
+      ...(youthCenter ? { org_kind: "youth_center" } : {}),
     };
     let { data: school, error: schoolError } = await admin
       .from("schools")
@@ -243,6 +248,9 @@ export async function POST(request: NextRequest) {
     // than not at all.
     if (schoolError && /country/.test(schoolError.message) && ["PGRST204", "42703"].includes(schoolError.code)) {
       ({ data: school, error: schoolError } = await admin.from("schools").insert(schoolRow).select().single());
+    }
+    if (schoolError && youthCenter && /org_kind/.test(schoolError.message)) {
+      throw new Error("Youth centers need the organization-type update run in Supabase first (MyDiiwaan-Organization-Type.sql).");
     }
     if (schoolError && academic && /organised_by_grade/.test(schoolError.message)) {
       throw new Error("Academic schools need the grades update run in Supabase first (mydiiwaan-update-7.sql).");
