@@ -7,6 +7,7 @@ import { useLanguage } from "@/components/LanguageProvider";
 import { useToast } from "@/components/Toast";
 import { readDemoStore, writeDemoStore } from "@/lib/demoStore";
 import type { PayMethod } from "@/lib/feePayments";
+import { DemoTerminal, type DemoSale } from "@/components/DemoTerminal";
 
 // The card machine's madrasa payments (Square sales of the "Dugsi Payment"
 // item), waiting for the office to say which fee each was for. One tap to
@@ -199,6 +200,28 @@ export function SquareInbox({
     }
   };
 
+  // The sample machine took a madrasa payment: it arrives in the list.
+  const addDemoSale = (sale: DemoSale) => {
+    const row: SquareRow = {
+      id: `demo-sq-${Date.now()}`,
+      amount: sale.amount,
+      currency: "CAD",
+      card_brand: sale.brand,
+      card_type: sale.type,
+      last4: sale.last4,
+      receipt_number: sale.receipt,
+      note: sale.note,
+      paid_at: new Date().toISOString(),
+      refunded: 0,
+      state: "new",
+      student_id: null,
+    };
+    const next = [row, ...rows];
+    setRows(next);
+    writeDemoStore(DEMO_KEY, next);
+    onLoaded(next, true);
+  };
+
   const open = useMemo(() => fees.filter((f) => f.amountDue - f.amountPaid > 0.004), [fees]);
   const suggestions = useMemo(() => {
     if (!matching) return [];
@@ -289,7 +312,7 @@ export function SquareInbox({
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <p className="text-[13px] text-ink-muted flex-1 min-w-[12rem]">
             {isDemo
-              ? tr("These are sample payments. In your own portal they come from Square.")
+              ? tr("These are sample payments. In your own portal they come from Square. Try the sample card machine below.")
               : `${status.merchantName ?? "Square"}${status.environment === "sandbox" ? ` · ${tr("Test")}` : ""} · ${status.lastSyncedAt ? tr("Checked {when}", { when: when(status.lastSyncedAt) }) : tr("Not checked yet")}`}
           </p>
           {!isDemo && (
@@ -379,6 +402,15 @@ export function SquareInbox({
           </details>
         )}
       </SectionCard>
+
+      {isDemo && (
+        <SectionCard title={tr("Try the card machine")} note={tr("sample")}>
+          <p className="text-[13px] text-ink-muted mb-3">
+            {tr("Pick an item, enter an amount and tap a card. A Dugsi Payment arrives in the list above. A donation stays on the machine and never reaches MyDiiwaan.")}
+          </p>
+          <DemoTerminal onMadrasaSale={addDemoSale} />
+        </SectionCard>
+      )}
 
       {matching && (
         <Modal title={tr("Which fee was this for?")} subtitle={`${money(net(matching))} · ${cardLine(matching)}${matching.note ? ` · ${matching.note}` : ""}`} onClose={() => setMatching(null)}>
