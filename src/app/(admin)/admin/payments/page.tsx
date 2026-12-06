@@ -38,6 +38,7 @@ import { useToast } from "@/components/Toast";
 import { readCache, patchCache } from "@/lib/pageCache";
 import { TakingsPanel } from "@/components/TakingsPanel";
 import { FeeReminders } from "@/components/FeeReminders";
+import { SquareInbox, type SquareRow } from "@/components/SquareInbox";
 import { buildStatement, printStatement } from "@/lib/statement";
 import { applyVocabulary } from "@/lib/i18n/vocabulary";
 import { useSchoolBranding } from "@/hooks/useSchoolBranding";
@@ -130,6 +131,9 @@ export default function AdminPaymentsPage() {
   const [payMethod, setPayMethod] = useState<PayMethod>("debit");
   const [payDate, setPayDate] = useState(todayIso());
   const [payRef, setPayRef] = useState("");
+  // Madrasa payments from the card machine, once Square is connected.
+  const [squareRows, setSquareRows] = useState<SquareRow[]>([]);
+  const [squareOn, setSquareOn] = useState(false);
   const [fixing, setFixing] = useState(false);
   // A school of a few hundred has a few hundred charges a term: the list is
   // searched and narrowed rather than scrolled.
@@ -368,6 +372,16 @@ export default function AdminPaymentsPage() {
     if (!ok) toast.error(tr("Your browser blocked the receipt window. Allow pop-ups for this site and try again."));
   };
 
+  // The sample portal's version of matching a card payment to a fee.
+  const applyDemoCardPayment = (fee: DemoFee, amount: number, method: PayMethod, reference: string, receivedOn: string) => {
+    const amountPaid = Math.round((fee.amountPaid + amount) * 100) / 100;
+    const next = { ...overrides, [fee.id]: { ...overrides[fee.id], amountPaid } };
+    setOverrides(next);
+    writeDemoStore(DEMO_FEE_OVERRIDES_KEY, next);
+    setFees(allFees(created, next));
+    setPayments(addDemoPayment(payments, { feeId: fee.id, studentId: fee.studentId, amount, method, receivedOn, reference, note: "Square" }));
+  };
+
   const showReceipt = (p: FeePayment, fee: DemoFee) => {
     const ok = openReceipt({ tr, schoolName: branding.name, payment: p, student: studentName(fee.studentId), description: fee.description, balance: fee.amountDue - fee.amountPaid });
     if (!ok) toast.error(tr("Your browser blocked the receipt window. Allow pop-ups for this site and try again."));
@@ -522,13 +536,30 @@ export default function AdminPaymentsPage() {
 
       {tab === "overview" && <FinanceOverview isDemo={isDemo} fees={fees} students={students} feesReady={ready} />}
       {tab === "takings" && ready && (
-        <TakingsPanel
-          ledgerOn={ledgerOn}
-          payments={payments}
-          fees={fees}
-          studentName={studentName}
-          schoolName={branding.name}
-        />
+        <div className="space-y-4">
+          <SquareInbox
+            isDemo={isDemo}
+            fees={fees}
+            studentName={studentName}
+            onDemoMatch={applyDemoCardPayment}
+            onMatched={() => {
+              void loadRealFees();
+              void loadRealPayments();
+            }}
+            onLoaded={(rows, connected) => {
+              setSquareRows(rows);
+              setSquareOn(connected);
+            }}
+          />
+          <TakingsPanel
+            ledgerOn={ledgerOn}
+            payments={payments}
+            fees={fees}
+            studentName={studentName}
+            schoolName={branding.name}
+            square={{ rows: squareRows, connected: squareOn }}
+          />
+        </div>
       )}
       {tab === "salaries" && ready && <SalariesPanel isDemo={isDemo} schoolId={schoolId} userId={userId} />}
       {tab === "expenses" && ready && <ExpensesPanel isDemo={isDemo} schoolId={schoolId} userId={userId} />}

@@ -7,6 +7,7 @@ import { useLanguage } from "@/components/LanguageProvider";
 import { useToast } from "@/components/Toast";
 import { todayIso } from "@/lib/finance";
 import { PAY_METHODS, isMachineMethod, methodLabel, openReceipt, type FeePayment } from "@/lib/feePayments";
+import type { SquareRow } from "@/components/SquareInbox";
 
 // A day's money at the desk: what came in, by cash, debit, cheque and so on,
 // and a check of the card payments against the card machine's own report for
@@ -21,12 +22,15 @@ export function TakingsPanel({
   fees,
   studentName,
   schoolName,
+  square,
 }: {
   ledgerOn: boolean;
   payments: FeePayment[];
   fees: DemoFee[];
   studentName: (id: string) => string;
   schoolName: string;
+  /** Madrasa payments from the card machine, when Square is connected: they stand in for typing in the machine's total. */
+  square?: { rows: SquareRow[]; connected: boolean };
 }) {
   const { tr } = useLanguage();
   const toast = useToast();
@@ -44,7 +48,10 @@ export function TakingsPanel({
   );
   const total = cents(day.reduce((t, p) => t + p.amount, 0));
   const cardTotal = cents(day.filter((p) => isMachineMethod(p.method)).reduce((t, p) => t + p.amount, 0));
-  const machineNum = machine.trim() === "" ? null : cents(Number(machine));
+  const sqDay = square?.connected ? square.rows.filter((r) => r.state !== "ignored" && new Date(r.paid_at).toLocaleDateString("en-CA") === date) : null;
+  const sqTotal = sqDay ? cents(sqDay.reduce((t, r) => t + r.amount - r.refunded, 0)) : null;
+  const sqToMatch = sqDay ? sqDay.filter((r) => r.state === "new").length : 0;
+  const machineNum = sqTotal !== null ? sqTotal : machine.trim() === "" ? null : cents(Number(machine));
   const diff = machineNum === null || !Number.isFinite(machineNum) ? null : cents(machineNum - cardTotal);
 
   const feeOf = (p: FeePayment) => fees.find((f) => f.id === p.feeId);
@@ -117,26 +124,35 @@ export function TakingsPanel({
       </SectionCard>
 
       <SectionCard title={tr("Check against the card machine")} note={tr("debit and credit")}>
-        <p className="text-[13px] text-ink-muted mb-3">
-          {tr("Type the total from the card machine's report for this day. It's compared with the debit and credit payments recorded here.")}
-        </p>
-        <div className="flex flex-wrap items-end gap-3">
-          <div>
-            <label className="block text-xs font-semibold text-ink mb-1.5" htmlFor="machine-total">{tr("Card machine total")}</label>
-            <input
-              id="machine-total"
-              type="number"
-              inputMode="decimal"
-              min="0"
-              step="0.01"
-              value={machine}
-              onChange={(e) => setMachine(e.target.value)}
-              placeholder="0.00"
-              className="w-40 bg-surface-card border border-surface-border rounded-xl px-3 py-2.5 text-sm text-ink focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600/40"
-            />
-          </div>
-          <p className="text-[13px] text-ink-muted pb-2.5">{tr("Recorded here by debit and credit: {amount}", { amount: money(cardTotal) })}</p>
-        </div>
+        {sqTotal !== null ? (
+          <p className="text-[13px] text-ink-muted mb-3">
+            {tr("Square says {amount} was paid for madrasa fees on this day ({count} payments). It is compared with the debit and credit payments recorded here.", { amount: money(sqTotal), count: sqDay!.length })}
+            {sqToMatch > 0 && <strong className="text-ink"> {tr("{count} still to match above.", { count: sqToMatch })}</strong>}
+          </p>
+        ) : (
+          <>
+            <p className="text-[13px] text-ink-muted mb-3">
+              {tr("Type the total from the card machine's report for this day. It's compared with the debit and credit payments recorded here.")}
+            </p>
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-ink mb-1.5" htmlFor="machine-total">{tr("Card machine total")}</label>
+                <input
+                  id="machine-total"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.01"
+                  value={machine}
+                  onChange={(e) => setMachine(e.target.value)}
+                  placeholder="0.00"
+                  className="w-40 bg-surface-card border border-surface-border rounded-xl px-3 py-2.5 text-sm text-ink focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600/40"
+                />
+              </div>
+              <p className="text-[13px] text-ink-muted pb-2.5">{tr("Recorded here by debit and credit: {amount}", { amount: money(cardTotal) })}</p>
+            </div>
+          </>
+        )}
         {diff !== null && (
           <p
             role="status"

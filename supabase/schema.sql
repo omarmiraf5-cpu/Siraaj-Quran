@@ -959,6 +959,56 @@ create policy "Parents can read own children fee payments" on fee_payments
   );
 
 -- ══════════════════════════════════════
+-- Square (the card machine): the sales of one saved item, "Dugsi Payment" by
+-- default, are brought in so the office can match each to a fee. Nothing else
+-- the machine takes (donations) is ever stored here.
+-- square_connections holds the school's own Square access token, sealed with
+-- the server's key; no policy reads it, so only the server does.
+-- ══════════════════════════════════════
+create table if not exists square_connections (
+  school_id         uuid primary key references schools(id) on delete cascade,
+  hook_id           uuid not null default gen_random_uuid() unique,
+  token_enc         text not null,
+  signature_key_enc text,
+  environment       text not null default 'production' check (environment in ('production', 'sandbox')),
+  item_name         text not null default 'Dugsi Payment',
+  merchant_name     text,
+  connected_by      uuid references profiles(id) on delete set null,
+  connected_at      timestamptz default now(),
+  last_synced_at    timestamptz
+);
+alter table square_connections enable row level security;
+
+create table if not exists square_payments (
+  id                uuid primary key default gen_random_uuid(),
+  school_id         uuid not null references schools(id) on delete cascade,
+  square_payment_id text not null,
+  order_id          text,
+  amount            numeric(10,2) not null,
+  currency          text not null default 'CAD',
+  card_brand        text,
+  card_type         text,
+  last4             text,
+  receipt_number    text,
+  receipt_url       text,
+  note              text,
+  paid_at           timestamptz not null,
+  refunded          numeric(10,2) not null default 0,
+  state             text not null default 'new' check (state in ('new', 'matched', 'ignored')),
+  fee_payment_id    uuid references fee_payments(id) on delete set null,
+  student_id        uuid references students(id) on delete set null,
+  created_at        timestamptz default now(),
+  unique (school_id, square_payment_id)
+);
+create index if not exists square_payments_school_day on square_payments (school_id, paid_at);
+alter table square_payments enable row level security;
+drop policy if exists "Admins can read square payments" on square_payments;
+create policy "Admins can read square payments" on square_payments
+  for select using (
+    school_id in (select school_id from profiles where id = auth.uid() and role = 'admin')
+  );
+
+-- ══════════════════════════════════════
 -- Subject Grades (report cards)
 -- ══════════════════════════════════════
 create table if not exists subject_grades (

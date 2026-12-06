@@ -2,6 +2,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { NextRequest, NextResponse } from "next/server";
 import { loadSchoolSettings, schoolToday, type Db } from "@/lib/attendanceServer";
 import { sendExamReminders } from "@/lib/examsServer";
+import { syncAllConnections } from "@/lib/squareServer";
 
 // Each morning's run (vercel.json schedules it): the reminder to parents
 // as many days before an exam as the office chose (three unless it said
@@ -21,7 +22,12 @@ export async function GET(req: NextRequest) {
   try {
     const admin = createAdminClient() as unknown as Db;
     const reminders = await sendExamReminders(admin, async (schoolId) => schoolToday(await loadSchoolSettings(admin, schoolId)));
-    return NextResponse.json({ reminders });
+    // The card machine too: any madrasa payment whose notice was missed.
+    const square = await syncAllConnections(admin).catch((e) => {
+      console.error("Square sync failed", e);
+      return null;
+    });
+    return NextResponse.json({ reminders, square });
   } catch (error) {
     console.error("Daily run failed", error);
     return NextResponse.json({ error: error instanceof Error ? error.message : "Daily run failed" }, { status: 500 });
