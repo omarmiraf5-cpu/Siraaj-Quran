@@ -24,10 +24,25 @@ import { countLabel } from "@/lib/i18n/phrases";
 import { balanceFor, balancesByStudent } from "@/lib/balances";
 import { monthOf, todayIso } from "@/lib/finance";
 import { myChildIds } from "@/hooks/useMyChildren";
+import { useSchoolBranding } from "@/hooks/useSchoolBranding";
+import {
+  DEMO_FEE_PAYMENTS_KEY,
+  FEE_PAYMENT_COLUMNS,
+  ledgerMissing,
+  methodLabel,
+  openReceipt,
+  paymentFromRow,
+  type FeePayment,
+} from "@/lib/feePayments";
+import { useToast } from "@/components/Toast";
 
 export default function ParentPaymentsPage() {
   const supabase = createClient();
-  const { t, language } = useLanguage();
+  const { t, tr, language } = useLanguage();
+  const toast = useToast();
+  const branding = useSchoolBranding();
+  const [payments, setPayments] = useState<FeePayment[]>([]);
+  const [ledgerOn, setLedgerOn] = useState(true);
   const [ready, setReady] = useState(false);
   const [fees, setFees] = useState<DemoFee[]>([]);
   const [children, setChildren] = useState<DemoStudent[]>([]);
@@ -41,6 +56,7 @@ export default function ParentPaymentsPage() {
         const o = readDemoStore<Record<string, FeeOverride>>(DEMO_FEE_OVERRIDES_KEY, {});
         const childIds = new Set(DEMO_CHILDREN.map((s) => s.id));
         setFees(allFees(c, o).filter((f) => childIds.has(f.studentId)));
+        setPayments(readDemoStore<FeePayment[]>(DEMO_FEE_PAYMENTS_KEY, []).filter((p) => childIds.has(p.studentId)));
         setChildren(DEMO_CHILDREN);
         return;
       }
@@ -73,11 +89,30 @@ export default function ParentPaymentsPage() {
           term: f.term,
         }))
       );
+
+      // The payments behind each charge. Where the history isn't switched on
+      // yet, the charges still show; only the lines under them are left off.
+      const { data: lines, error: linesError } = await supabase
+        .from("fee_payments")
+        .select(FEE_PAYMENT_COLUMNS)
+        .in("student_id", ids)
+        .order("received_on", { ascending: false })
+        .order("created_at", { ascending: false });
+      if (linesError) {
+        if (ledgerMissing(linesError)) setLedgerOn(false);
+      } else {
+        setPayments((lines ?? []).map(paymentFromRow));
+      }
     };
     load().finally(() => setReady(true));
   }, []);
 
   const childName = (id: string) => children.find((s) => s.id === id)?.name ?? t("common.yourChild");
+
+  const showReceipt = (p: FeePayment, fee: DemoFee) => {
+    const ok = openReceipt({ tr, schoolName: branding.name, payment: p, student: childName(fee.studentId), description: fee.description, balance: fee.amountDue - fee.amountPaid });
+    if (!ok) toast.error(tr("Your browser blocked the receipt window. Allow pop-ups for this site and try again."));
+  };
 
   const billed = fees.reduce((sum, f) => sum + f.amountDue, 0);
   const paid = fees.reduce((sum, f) => sum + f.amountPaid, 0);
@@ -138,7 +173,8 @@ export default function ParentPaymentsPage() {
             {fees.map((f) => {
               const status = feeStatus(f);
               return (
-                <li key={f.id} className="flex items-center justify-between gap-3 py-3">
+                <li key={f.id} className="py-3">
+                  <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-[13px] font-semibold text-ink [overflow-wrap:anywhere]">{f.description}</p>
                     <p className="text-[11px] text-ink-muted [overflow-wrap:anywhere]">
@@ -153,6 +189,31 @@ export default function ParentPaymentsPage() {
                       {t(`common.${status}`)}
                     </span>
                   </div>
+                  </div>
+                  {ledgerOn && (() => {
+                    const lines = payments.filter((p) => p.feeId === f.id && p.amount > 0);
+                    const logged = payments.filter((p) => p.feeId === f.id).reduce((t2, p) => t2 + p.amount, 0);
+                    const earlier = Math.round((f.amountPaid - logged) * 100) / 100;
+                    if (lines.length === 0 && earlier <= 0.004) return null;
+                    return (
+                      <ul className="mt-2 rounded-xl bg-surface-bg-warm px-3 py-1 divide-y divide-surface-border">
+                        {lines.map((p) => (
+                          <li key={p.id} className="flex items-center gap-2 py-2 text-[12px]">
+                            <span className="min-w-0 flex-1 text-ink-muted [overflow-wrap:anywhere]">
+                              <span className="font-semibold text-ink" dir="ltr">{money(p.amount)}</span> · {methodLabel(p.method)} · {formatDay(p.receivedOn, language)}
+                              {p.receiptNo ? ` · ${tr("Receipt no.")} ${p.receiptNo}` : ""}
+                            </span>
+                            <button type="button" onClick={() => showReceipt(p, f)} className="flex-shrink-0 text-[12px] font-semibold px-2.5 py-1 rounded-lg border border-surface-border bg-surface-card hover:bg-surface-bg-warm">
+                              {tr("Receipt")}
+                            </button>
+                          </li>
+                        ))}
+                        {earlier > 0.004 && (
+                          <li className="py-2 text-[12px] text-ink-muted">{tr("{amount} paid earlier, before payments were listed here.", { amount: money(earlier) })}</li>
+                        )}
+                      </ul>
+                    );
+                  })()}
                 </li>
               );
             })}
