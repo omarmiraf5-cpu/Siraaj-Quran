@@ -975,9 +975,37 @@ create table if not exists square_connections (
   merchant_name     text,
   connected_by      uuid references profiles(id) on delete set null,
   connected_at      timestamptz default now(),
-  last_synced_at    timestamptz
+  last_synced_at    timestamptz,
+  -- Parents paying online: which Square location the links are made for, its
+  -- currency, and whether the office has switched the Pay now button on.
+  location_id       text,
+  currency          text,
+  pay_online        boolean not null default false
 );
+alter table square_connections add column if not exists location_id text;
+alter table square_connections add column if not exists currency text;
+alter table square_connections add column if not exists pay_online boolean not null default false;
 alter table square_connections enable row level security;
+
+-- A payment link made for a parent to pay one fee. When Square reports the
+-- payment for that order, it is put on exactly this fee. Read and written by
+-- the server alone.
+create table if not exists square_pay_links (
+  id             uuid primary key default gen_random_uuid(),
+  school_id      uuid not null references schools(id) on delete cascade,
+  fee_id         uuid not null references fees(id) on delete cascade,
+  student_id     uuid not null references students(id) on delete cascade,
+  parent_id      uuid references profiles(id) on delete set null,
+  amount         numeric(10,2) not null check (amount > 0),
+  square_link_id text,
+  order_id       text,
+  url            text,
+  status         text not null default 'open' check (status in ('open', 'paid')),
+  created_at     timestamptz default now()
+);
+create index if not exists square_pay_links_order on square_pay_links (school_id, order_id);
+create index if not exists square_pay_links_fee on square_pay_links (fee_id);
+alter table square_pay_links enable row level security;
 
 create table if not exists square_payments (
   id                uuid primary key default gen_random_uuid(),

@@ -39,6 +39,7 @@ export async function GET() {
       merchantName: conn?.merchantName ?? null,
       environment: conn?.creds.env ?? null,
       hasSignatureKey: Boolean(conn?.signatureKey),
+      payOnline: Boolean(conn?.payOnline),
       hookUrl: conn ? hookUrl(conn.hookId) : null,
       lastSyncedAt: conn?.lastSyncedAt ?? null,
       payments: payments ?? [],
@@ -65,21 +66,27 @@ export async function PUT(req: NextRequest) {
     const signatureKey = typeof body?.signature_key === "string" ? body.signature_key.trim() : undefined;
     const itemName = typeof body?.item_name === "string" && body.item_name.trim() ? body.item_name.trim().slice(0, 120) : undefined;
     const env: SquareEnv = body?.environment === "sandbox" ? "sandbox" : "production";
+    const payOnline = typeof body?.pay_online === "boolean" ? body.pay_online : undefined;
 
     if (!token) {
       // No new token: only the options of an existing connection change.
       if (!existing) return NextResponse.json({ error: "Paste your Square access token to connect." }, { status: 400 });
-      await updateConnectionOptions(admin, who, { signatureKey: signatureKey === "" ? null : signatureKey, itemName });
+      await updateConnectionOptions(admin, who, { signatureKey: signatureKey === "" ? null : signatureKey, itemName, payOnline });
+      if (payOnline !== undefined) await audit(admin, who, "square.changed", null, `Parents paying online: ${payOnline ? "on" : "off"}`);
       await audit(admin, who, "square.changed", null, "Square settings changed");
       return NextResponse.json({ ok: true });
     }
     if (token.length < 20) return NextResponse.json({ error: "That doesn't look like a Square access token." }, { status: 400 });
 
     let merchantName: string | null = null;
+    let locationId: string | null = null;
+    let currency: string | null = null;
     try {
       const places = await listLocations({ token, env });
       if (places.length === 0) return NextResponse.json({ error: "That Square account has no locations." }, { status: 400 });
       merchantName = places[0].name ?? null;
+      locationId = places[0].id;
+      currency = places[0].currency ?? null;
     } catch (error) {
       const message = error instanceof SquareError ? error.message : "Couldn't reach Square. Please try again.";
       return NextResponse.json({ error: message }, { status: 400 });
@@ -89,6 +96,8 @@ export async function PUT(req: NextRequest) {
       env,
       itemName: itemName ?? existing?.itemName ?? DEFAULT_ITEM,
       merchantName,
+      locationId,
+      currency,
       ...(signatureKey !== undefined ? { signatureKey: signatureKey || null } : {}),
     });
     await audit(admin, who, "square.connected", null, `Square connected${merchantName ? ` (${merchantName})` : ""}`);

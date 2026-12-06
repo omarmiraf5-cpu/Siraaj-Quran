@@ -38,6 +38,7 @@ interface Status {
   merchantName: string | null;
   environment: "production" | "sandbox" | null;
   hasSignatureKey: boolean;
+  payOnline?: boolean;
   hookUrl: string | null;
   lastSyncedAt: string | null;
 }
@@ -160,6 +161,11 @@ export function SquareInbox({
       setSigKey("");
       await load();
     }
+  };
+
+  const setPayOnline = async (on: boolean) => {
+    const r = await call("payOnline", () => fetch("/api/square", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pay_online: on }) }), on ? tr("Parents can now pay online.") : tr("Online payments are off."));
+    if (r.ok) await load();
   };
 
   const disconnect = async () => {
@@ -389,6 +395,13 @@ export function SquareInbox({
           <details className="mt-4 rounded-xl border border-surface-border bg-surface-bg-warm px-3.5 py-2.5 text-[13px] text-ink-muted">
             <summary className="cursor-pointer font-semibold text-ink">{tr("Settings")}</summary>
             <div className="mt-3 space-y-3">
+              <label className="flex items-start gap-3 rounded-xl bg-surface-card border border-surface-border px-3.5 py-3 text-ink cursor-pointer">
+                <input type="checkbox" className="mt-1 h-4 w-4" checked={status.payOnline === true} disabled={busy !== null} onChange={(e) => setPayOnline(e.target.checked)} />
+                <span>
+                  <span className="block font-semibold text-[13.5px]">{tr("Let parents pay online")}</span>
+                  <span className="block text-[12.5px] text-ink-muted">{tr("Each unpaid charge gets a Pay now button. The parent pays on Square's own secure page, and the payment goes straight onto that charge.")}</span>
+                </span>
+              </label>
               <p>{status.hasSignatureKey ? tr("Instant notices from Square are on.") : tr("For instant notices, add this address under Webhooks in your Square application, subscribe to payment and refund events, then paste its signature key here. Without it, use Check Square now (it also runs every morning).")}</p>
               {status.hookUrl && (
                 <p className="font-mono text-[12px] text-ink [overflow-wrap:anywhere] select-all" dir="ltr">{status.hookUrl}</p>

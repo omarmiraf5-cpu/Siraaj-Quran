@@ -16,7 +16,7 @@ import {
 } from "@/data/demo";
 import { PortalHero } from "@/components/PortalHero";
 import { SectionCard, StatTile, EmptyNote, LoadingNote } from "@/components/portal-ui";
-import { readDemoStore } from "@/lib/demoStore";
+import { readDemoStore, writeDemoStore } from "@/lib/demoStore";
 import { createClient } from "@/lib/supabase/client";
 import { sessionUser } from "@/lib/supabase/sessionUser";
 import { useLanguage } from "@/components/LanguageProvider";
@@ -36,6 +36,7 @@ import {
 } from "@/lib/feePayments";
 import { useToast } from "@/components/Toast";
 import { buildStatement, printStatement } from "@/lib/statement";
+import { PayNowModal } from "@/components/PayNowModal";
 
 export default function ParentPaymentsPage() {
   const supabase = createClient();
@@ -44,6 +45,10 @@ export default function ParentPaymentsPage() {
   const branding = useSchoolBranding();
   const [payments, setPayments] = useState<FeePayment[]>([]);
   const [ledgerOn, setLedgerOn] = useState(true);
+  // Paying online: whether the school has it on, the charge being paid, and a nudge to read everything again.
+  const [payOnline, setPayOnline] = useState(false);
+  const [payFor, setPayFor] = useState<DemoFee | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [ready, setReady] = useState(false);
   const [fees, setFees] = useState<DemoFee[]>([]);
   const [children, setChildren] = useState<DemoStudent[]>([]);
@@ -59,8 +64,14 @@ export default function ParentPaymentsPage() {
         setFees(allFees(c, o).filter((f) => childIds.has(f.studentId)));
         setPayments(readDemoStore<FeePayment[]>(DEMO_FEE_PAYMENTS_KEY, []).filter((p) => childIds.has(p.studentId)));
         setChildren(DEMO_CHILDREN);
+        setPayOnline(true);
         return;
       }
+
+      fetch("/api/square/pay")
+        .then((r) => (r.ok ? r.json() : { enabled: false }))
+        .then((o: { enabled?: boolean }) => setPayOnline(o.enabled === true))
+        .catch(() => {});
 
       // RLS already limits both tables to this parent's own children, so
       // neither query needs a filter of its own.
@@ -106,7 +117,38 @@ export default function ParentPaymentsPage() {
       }
     };
     load().finally(() => setReady(true));
+  }, [reloadKey]);
+
+  // Back from Square's page: bring in what was just paid, so the balance is right at once.
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.location.search.includes("paid=1")) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    fetch("/api/square/pay/refresh", { method: "POST" })
+      .then((r) => (r.ok ? r.json() : { paid: 0 }))
+      .then((o: { paid?: number }) => {
+        setReloadKey((k) => k + 1);
+        if ((o.paid ?? 0) > 0) toast.success(tr("Thank you. Your payment is recorded."));
+        else toast.success(tr("Thank you. If you finished paying, it will show here in a moment."));
+      })
+      .catch(() => toast.success(tr("Thank you. If you finished paying, it will show here in a moment.")));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The sample portal's Square page: the payment lands on the charge like a real one.
+  const payDemo = (fee: DemoFee, amount: number) => {
+    const o = readDemoStore<Record<string, FeeOverride>>(DEMO_FEE_OVERRIDES_KEY, {});
+    o[fee.id] = { ...o[fee.id], amountPaid: Math.round((fee.amountPaid + amount) * 100) / 100 };
+    writeDemoStore(DEMO_FEE_OVERRIDES_KEY, o);
+    const ledger = readDemoStore<FeePayment[]>(DEMO_FEE_PAYMENTS_KEY, []);
+    const receiptNo = ledger.reduce((m, p) => Math.max(m, p.receiptNo ?? 1000), 1000) + 1;
+    writeDemoStore(DEMO_FEE_PAYMENTS_KEY, [
+      { id: `local-pay-${Date.now()}`, receiptNo, feeId: fee.id, studentId: fee.studentId, amount, method: "credit", receivedOn: todayIso(), reference: "Square (sample)", note: "Paid online by a parent", createdAt: new Date().toISOString() },
+      ...ledger,
+    ]);
+    setPayFor(null);
+    setReloadKey((k) => k + 1);
+    toast.success(tr("Thank you. Your payment is recorded."));
+  };
 
   const childName = (id: string) => children.find((s) => s.id === id)?.name ?? t("common.yourChild");
 
@@ -201,6 +243,13 @@ export default function ParentPaymentsPage() {
                     <span className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full mt-0.5 ${FEE_STATUS_STYLES[status]}`}>
                       {t(`common.${status}`)}
                     </span>
+                    {payOnline && f.amountDue - f.amountPaid > 0.004 && (
+                      <div className="mt-1.5">
+                        <button type="button" onClick={() => setPayFor(f)} className="text-[12.5px] font-semibold px-3.5 py-1.5 rounded-lg gradient-emerald text-white active:scale-95 transition">
+                          {tr("Pay now")}
+                        </button>
+                      </div>
+                    )}
                   </div>
                   </div>
                   {ledgerOn && (() => {
@@ -236,6 +285,8 @@ export default function ParentPaymentsPage() {
       </SectionCard>
 
       <p className="text-[11px] text-ink-muted px-1">{t("parent.payments.footerNote")}</p>
+
+      {payFor && <PayNowModal fee={payFor} childName={childName(payFor.studentId)} demo={children === DEMO_CHILDREN} onClose={() => setPayFor(null)} onDemoPaid={payDemo} />}
     </div>
   );
 }

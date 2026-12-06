@@ -1,6 +1,5 @@
 import "server-only";
 
-import type { AdminWho } from "@/lib/adminFor";
 import type { Db } from "@/lib/attendanceServer";
 import { audit } from "@/lib/audit";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -27,7 +26,11 @@ export type RecordResult =
   | { ok: false; status: number; error: string };
 
 /** `supabase` is the signed-in admin's own client, so the database's rules keep them to their school. */
-export async function recordFeePayment(supabase: Db, who: AdminWho, feeId: string, input: PaymentInput): Promise<RecordResult> {
+export type Actor = { id: string | null; full_name: string | null; school_id: string };
+
+/** `who` is the admin, or the parent who paid online (whose account may be gone: then no one is named). */
+export async function recordFeePayment(supabase: Db, who: Actor, feeId: string, input: PaymentInput, options: { admin?: Db } = {}): Promise<RecordResult> {
+  const serverDb = () => options.admin ?? (createAdminClient() as unknown as Db);
   const { data: fee } = await supabase.from("fees").select("id, student_id, description, amount_due, amount_paid").eq("id", feeId).maybeSingle();
   if (!fee) return { ok: false, status: 404, error: "That fee isn't there any more." };
 
@@ -50,7 +53,7 @@ export async function recordFeePayment(supabase: Db, who: AdminWho, feeId: strin
       received_on: input.receivedOn,
       reference: input.reference,
       note: input.note,
-      recorded_by: who.id,
+      recorded_by: who.id ?? null,
     })
     .select("id, receipt_no")
     .single();
@@ -65,15 +68,15 @@ export async function recordFeePayment(supabase: Db, who: AdminWho, feeId: strin
   const { error } = await supabase.from("fees").update({ amount_paid: amountPaid, status }).eq("id", feeId);
   if (error) {
     // Don't leave a history line for money the fee never took.
-    if (payment) await (createAdminClient() as unknown as Db).from("fee_payments").delete().eq("id", payment.id);
+    if (payment) await serverDb().from("fee_payments").delete().eq("id", payment.id);
     throw error;
   }
 
-  const admin = createAdminClient() as unknown as Db;
+  const admin = serverDb();
   const { data: student } = await admin.from("students").select("full_name").eq("id", fee.student_id).maybeSingle();
   await audit(
     admin,
-    who,
+    who as Parameters<typeof audit>[1],
     "fee.payment_recorded",
     (student?.full_name as string) ?? null,
     `${money(input.amount)} by ${input.method} on "${fee.description}"${payment?.receipt_no ? `, receipt ${payment.receipt_no}` : ""}`,

@@ -76,6 +76,8 @@ export interface SquarePayment {
 export interface SquareOrder {
   id: string;
   line_items?: Array<{ name?: string }>;
+  /** How the order was paid: each tender names its payment. */
+  tenders?: Array<{ payment_id?: string }>;
 }
 
 /** One sale of the madrasa item, as MyDiiwaan keeps it. */
@@ -107,8 +109,13 @@ const dollars = (cents: number | undefined) => Math.round(Number(cents ?? 0)) / 
 
 /** The sale, if this finished payment was for the madrasa item; otherwise null (a donation, an unfinished payment...). */
 export function madrasaSaleFrom(payment: SquarePayment, order: SquareOrder | null | undefined, itemName: string): MadrasaSale | null {
-  if (payment.status !== "COMPLETED") return null;
   if (!hasItem(order, itemName)) return null;
+  return saleOf(payment);
+}
+
+/** Any finished payment, as MyDiiwaan keeps it (a payment made through a link MyDiiwaan created needs no item check). */
+export function saleOf(payment: SquarePayment): MadrasaSale | null {
+  if (payment.status !== "COMPLETED") return null;
   const card = payment.card_details?.card;
   const money = payment.total_money ?? payment.amount_money;
   return {
@@ -133,9 +140,48 @@ export const methodOfCard = (brand: string | null, type: string | null): "debit"
 
 /* ── Calls ── */
 
-export async function listLocations(creds: SquareCreds, fetchImpl?: Fetch): Promise<Array<{ id: string; name?: string }>> {
-  const r = await call<{ locations?: Array<{ id: string; name?: string; business_name?: string }> }>(creds, "/v2/locations", {}, fetchImpl);
-  return (r.locations ?? []).map((l) => ({ id: l.id, name: l.business_name ?? l.name }));
+export async function listLocations(creds: SquareCreds, fetchImpl?: Fetch): Promise<Array<{ id: string; name?: string; currency?: string }>> {
+  const r = await call<{ locations?: Array<{ id: string; name?: string; business_name?: string; currency?: string; status?: string }> }>(creds, "/v2/locations", {}, fetchImpl);
+  return (r.locations ?? [])
+    .filter((l) => !l.status || l.status === "ACTIVE")
+    .map((l) => ({ id: l.id, name: l.business_name ?? l.name, currency: l.currency }));
+}
+
+/** A link a parent opens to pay one amount on Square's own secure page. The order carries the fee's id so the payment can be found again. */
+export async function createPaymentLink(
+  creds: SquareCreds,
+  args: { idempotencyKey: string; locationId: string; itemName: string; note: string; amountCents: number; currency: string; referenceId: string; redirectUrl: string; buyerEmail?: string | null },
+  fetchImpl?: Fetch,
+): Promise<{ id: string; orderId: string | null; url: string }> {
+  const r = await call<{ payment_link?: { id: string; order_id?: string; url?: string; long_url?: string } }>(
+    creds,
+    "/v2/online-checkout/payment-links",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        idempotency_key: args.idempotencyKey,
+        order: {
+          location_id: args.locationId,
+          reference_id: args.referenceId,
+          line_items: [
+            {
+              name: args.itemName,
+              quantity: "1",
+              note: args.note,
+              base_price_money: { amount: args.amountCents, currency: args.currency },
+            },
+          ],
+        },
+        checkout_options: { redirect_url: args.redirectUrl, ask_for_shipping_address: false },
+        ...(args.buyerEmail ? { pre_populated_data: { buyer_email: args.buyerEmail } } : {}),
+      }),
+    },
+    fetchImpl,
+  );
+  const link = r.payment_link;
+  const url = link?.url ?? link?.long_url;
+  if (!link || !url) throw new SquareError("Square didn't give back a payment link.", 502);
+  return { id: link.id, orderId: link.order_id ?? null, url };
 }
 
 export async function retrievePayment(creds: SquareCreds, id: string, fetchImpl?: Fetch): Promise<SquarePayment | null> {
