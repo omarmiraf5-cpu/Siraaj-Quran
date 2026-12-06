@@ -3163,4 +3163,13 @@ export const AR_PHRASES: Record<string, string | Plural> = {
   "Tap the menu button in your browser. It's the three dots, usually at the top right.": "اضغط على زر القائمة في المتصفح. إنه النقاط الثلاث، وغالبًا في أعلى اليمين.",
   "Tap “Add to Home screen” or “Install app”.": "اضغط على «إضافة إلى الشاشة الرئيسية» أو «تثبيت التطبيق».",
   "Tap “Add” or “Install”. MyDiiwaan now opens from your home screen, like an app.": "اضغط على «إضافة» أو «تثبيت». سيُفتح ديواني الآن من شاشتك الرئيسية، مثل أي تطبيق.",
+  "All charges: {billed} billed, {paid} paid.": "جميع الرسوم: المفوتَر {billed}، والمدفوع {paid}.",
+  "Amount": "المبلغ",
+  "As of {date}": "حتى تاريخ {date}",
+  "Charge": "الرسم",
+  "Family statement": "كشف حساب الأسرة",
+  "For {month}": "عن {month}",
+  "Nothing billed yet.": "لم يُفوتَر شيء بعد.",
+  "Print family statement": "طباعة كشف حساب الأسرة",
+  "Still owed": "المتبقي",
 };

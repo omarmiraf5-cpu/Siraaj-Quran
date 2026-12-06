@@ -65,8 +65,8 @@ export function ledgerMissing(error: { code?: string; message?: string } | null 
   return error.code === "42P01" || error.code === "PGRST205" || /fee_payments/.test(error.message ?? "") && /(does not exist|schema cache|not find)/i.test(error.message ?? "");
 }
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
-const fmt = (n: number) => `$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
+export const fmt = (n: number) => `$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export interface ReceiptInput {
   schoolName: string;
@@ -95,9 +95,18 @@ export interface ReceiptInput {
 }
 
 /** Opens a receipt ready to print or save as a PDF. Returns false if the browser blocked the window. */
-export function printReceipt(r: ReceiptInput): boolean {
-  const w = window.open("", "_blank", "width=520,height=720");
+/** Opens a page in a new window, ready to print. False if the browser blocked the window. */
+export function openDocument(html: string): boolean {
+  const w = window.open("", "_blank", "width=720,height=900");
   if (!w) return false;
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+  w.focus();
+  return true;
+}
+
+export function printReceipt(r: ReceiptInput): boolean {
   const row = (k: string, v: string) => `<tr><td class="k">${esc(k)}</td><td class="v">${esc(v)}</td></tr>`;
   const html = `<!doctype html><html dir="auto"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(r.labels.title)}${r.receiptNo ? " " + r.receiptNo : ""}</title>
 <style>
@@ -120,11 +129,7 @@ ${row(r.labels.balance, fmt(r.balance))}
 <p class="thanks">${esc(r.labels.thanks)}</p>
 <button onclick="window.print()">${esc(r.labels.print)}</button>
 </body></html>`;
-  w.document.open();
-  w.document.write(html);
-  w.document.close();
-  w.focus();
-  return true;
+  return openDocument(html);
 }
 
 type Tr = (key: string) => string;

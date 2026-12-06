@@ -35,6 +35,7 @@ import {
   type FeePayment,
 } from "@/lib/feePayments";
 import { useToast } from "@/components/Toast";
+import { buildStatement, printStatement } from "@/lib/statement";
 
 export default function ParentPaymentsPage() {
   const supabase = createClient();
@@ -114,6 +115,12 @@ export default function ParentPaymentsPage() {
     if (!ok) toast.error(tr("Your browser blocked the receipt window. Allow pop-ups for this site and try again."));
   };
 
+  const printFamily = () => {
+    const kids = children.map((c) => ({ id: c.id, name: c.name }));
+    const ok = printStatement({ tr, schoolName: branding.name, family: kids.map((k) => k.name).join(", "), statement: buildStatement(fees, payments, kids), ledgerOn });
+    if (!ok) toast.error(tr("Your browser blocked the receipt window. Allow pop-ups for this site and try again."));
+  };
+
   const billed = fees.reduce((sum, f) => sum + f.amountDue, 0);
   const paid = fees.reduce((sum, f) => sum + f.amountPaid, 0);
   // Seen from this month: unpaid from earlier months, this month's, and both.
@@ -169,6 +176,12 @@ export default function ParentPaymentsPage() {
         ) : fees.length === 0 ? (
           <EmptyNote>{t("common.nothingBilledYet")}</EmptyNote>
         ) : (
+          <>
+          <div className="mb-2 flex justify-end">
+            <button type="button" onClick={printFamily} className="text-[12.5px] font-semibold px-3 py-1.5 rounded-lg border border-surface-border bg-surface-card hover:bg-surface-bg-warm">
+              {tr("Print family statement")}
+            </button>
+          </div>
           <ul className="divide-y divide-surface-border -my-1">
             {fees.map((f) => {
               const status = feeStatus(f);
@@ -218,6 +231,7 @@ export default function ParentPaymentsPage() {
               );
             })}
           </ul>
+          </>
         )}
       </SectionCard>
 

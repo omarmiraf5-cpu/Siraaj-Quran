@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   DEMO_STUDENTS,
+  DEMO_CHILDREN,
   DEMO_FEES,
   DEMO_CREATED_FEES_KEY,
   DEMO_FEE_OVERRIDES_KEY,
@@ -36,6 +37,7 @@ import { phrase } from "@/lib/i18n/phrases";
 import { useToast } from "@/components/Toast";
 import { readCache, patchCache } from "@/lib/pageCache";
 import { TakingsPanel } from "@/components/TakingsPanel";
+import { buildStatement, printStatement } from "@/lib/statement";
 import { useSchoolBranding } from "@/hooks/useSchoolBranding";
 import {
   PAY_METHODS,
@@ -327,6 +329,37 @@ export default function AdminPaymentsPage() {
     } finally {
       setPaying(false);
     }
+  };
+
+  // One statement for the whole family: the parents' other children too.
+  const printFamily = async (studentId: string) => {
+    let kids = [{ id: studentId, name: studentName(studentId) }];
+    let family = studentName(studentId);
+    if (isDemo) {
+      if (DEMO_CHILDREN.some((c) => c.id === studentId)) {
+        kids = DEMO_CHILDREN.map((c) => ({ id: c.id, name: studentName(c.id) }));
+        family = kids.map((k) => k.name).join(", ");
+      }
+    } else {
+      try {
+        const { data: links } = await supabase.from("parent_students").select("parent_id").eq("student_id", studentId);
+        const parentIds = [...new Set((links ?? []).map((l) => l.parent_id as string))];
+        if (parentIds.length) {
+          const [{ data: siblings }, { data: parents }] = await Promise.all([
+            supabase.from("parent_students").select("student_id").in("parent_id", parentIds),
+            supabase.from("profiles").select("full_name").in("id", parentIds),
+          ]);
+          const ids = [...new Set((siblings ?? []).map((r) => r.student_id as string))];
+          if (ids.length) kids = ids.map((id) => ({ id, name: studentName(id) }));
+          const names = (parents ?? []).map((r) => r.full_name as string).filter(Boolean);
+          if (names.length) family = names.join(" & ");
+        }
+      } catch {
+        // No family link to read: the one child's statement still prints.
+      }
+    }
+    const ok = printStatement({ tr, schoolName: branding.name, family, statement: buildStatement(fees, payments, kids), ledgerOn });
+    if (!ok) toast.error(tr("Your browser blocked the receipt window. Allow pop-ups for this site and try again."));
   };
 
   const showReceipt = (p: FeePayment, fee: DemoFee) => {
@@ -773,6 +806,16 @@ export default function AdminPaymentsPage() {
                               </div>
                             </>
                           )}
+
+                          <div className="pt-3 border-t border-surface-border">
+                            <button
+                              type="button"
+                              onClick={() => printFamily(f.studentId)}
+                              className="text-[13px] font-semibold px-3.5 py-2 rounded-xl border border-surface-border bg-surface-card hover:bg-surface-bg-warm"
+                            >
+                              {tr("Print family statement")}
+                            </button>
+                          </div>
 
                           {/* The payments behind this fee's total, each with a receipt. */}
                           {ledgerOn && (() => {

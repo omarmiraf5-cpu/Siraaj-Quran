@@ -3163,4 +3163,13 @@ export const FR_PHRASES: Record<string, string | Plural> = {
   "Tap the menu button in your browser. It's the three dots, usually at the top right.": "Touchez le bouton de menu de votre navigateur. Ce sont les trois points, en général en haut à droite.",
   "Tap “Add to Home screen” or “Install app”.": "Touchez « Ajouter à l'écran d'accueil » ou « Installer l'application ».",
   "Tap “Add” or “Install”. MyDiiwaan now opens from your home screen, like an app.": "Touchez « Ajouter » ou « Installer ». MyDiiwaan s'ouvre maintenant depuis votre écran d'accueil, comme une application.",
+  "All charges: {billed} billed, {paid} paid.": "Tous les frais : {billed} facturés, {paid} payés.",
+  "Amount": "Montant",
+  "As of {date}": "Au {date}",
+  "Charge": "Frais",
+  "Family statement": "Relevé de la famille",
+  "For {month}": "Pour {month}",
+  "Nothing billed yet.": "Rien n'a encore été facturé.",
+  "Print family statement": "Imprimer le relevé de la famille",
+  "Still owed": "Reste dû",
 };
