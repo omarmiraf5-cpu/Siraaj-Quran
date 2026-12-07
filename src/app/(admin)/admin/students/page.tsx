@@ -7,13 +7,16 @@ import {
   DEMO_STUDENT_OVERRIDES_KEY,
   DEMO_CREATED_HALAQAS_KEY,
   DEMO_HALAQA_OVERRIDES_KEY,
+  DEMO_CREATED_TEACHERS_KEY,
+  DEMO_TEACHER_OVERRIDES_KEY,
   allStudents,
   allHalaqas,
+  allTeachers,
   initials,
   type StudentOverride,
   type HalaqaOverride,
 } from "@/data/demo";
-import type { DemoStudent, DemoHalaqa, DemoTeacher } from "@/data/demo";
+import type { DemoStudent, DemoHalaqa, DemoTeacher, TeacherOverride } from "@/data/demo";
 import { loadSchoolTeachers, saveOtherTeachers } from "@/lib/schoolTeachers";
 import { PortalHero } from "@/components/PortalHero";
 import { SectionCard, EmptyNote, LoadingNote, RowChevron, OPEN_ROW, Avatar } from "@/components/portal-ui";
@@ -28,7 +31,7 @@ import { GRADES, gradeLabel, coversGrade } from "@/lib/grades";
 import { loadSchoolShape, loadAlsoGrades, halaqaCampusId, ONE_HALAQA_FROM_GRADE, type Campus } from "@/lib/schoolStructure";
 import { isProgramHalaqa } from "@/lib/programHalaqa";
 import { StudentRecord } from "@/components/StudentRecord";
-import { loadRoster } from "@/lib/rosterExport";
+import { loadRoster, type RosterStudent } from "@/lib/rosterExport";
 import { download, fileNameFor } from "@/lib/sheetTools";
 import { useLanguage } from "@/components/LanguageProvider";
 import { phrase } from "@/lib/i18n/phrases";
@@ -336,19 +339,54 @@ export default function AdminStudentsPage() {
     }
   };
 
-  // Every student as a spreadsheet: where they are, their PIN, their parents.
+  // Who teaches this student: the teachers of each halaqa they are in.
+  const teacherNamesOf = (rs: RosterStudent): string => {
+    // The sample school never loads its teachers into this page, so it reads
+    // them the way the Teachers page does.
+    const people = isDemo
+      ? allTeachers(
+          readDemoStore<DemoTeacher[]>(DEMO_CREATED_TEACHERS_KEY, []),
+          readDemoStore<Record<string, TeacherOverride>>(DEMO_TEACHER_OVERRIDES_KEY, {})
+        )
+      : teachers;
+    const names = new Set<string>();
+    for (const rh of rs.halaqas) {
+      const h =
+        halaqas.find((x) => x.name === rh.name && (x.campusId ?? null) === (rh.campusId ?? null)) ?? halaqas.find((x) => x.name === rh.name);
+      if (!h) continue;
+      for (const id of teachersOf(h)) {
+        const n = people.find((t) => t.id === id)?.name;
+        if (n) names.add(n);
+      }
+    }
+    return [...names].join(", ");
+  };
+
+  // Every student as a spreadsheet: where they are, who teaches them, their
+  // PIN, their parents. The sample school builds it from what's on the page.
   const downloadList = async () => {
     setExporting(true);
     try {
-      const roster = await loadRoster(supabase);
+      const roster: RosterStudent[] = isDemo
+        ? students.map((s) => ({
+            id: s.id,
+            name: s.name,
+            grade: null,
+            active: s.active !== false,
+            pin: null,
+            halaqas: s.halaqa ? [{ name: s.halaqa, grade: null, campusId: null }] : [],
+            parents: [],
+          }))
+        : await loadRoster(supabase);
       const where = (h: { name: string; campusId: string | null }) => [campusName(h.campusId), h.name].filter(Boolean).join(" · ");
-      const name = schoolName || (await mySchool<{ name: string }>(supabase, "name"))?.name || "";
+      const name = isDemo ? "Sample school" : schoolName || (await mySchool<{ name: string }>(supabase, "name"))?.name || "";
       download(fileNameFor(name, "students"), [
-        ["Name", ...(graded ? ["Grade"] : []), "Halaqa", "Active", "PIN", "Parents", "Parent emails"],
+        ["Name", ...(graded ? ["Grade"] : []), "Halaqa", "Teacher", "Active", "PIN", "Parents", "Parent emails"],
         ...roster.map((s) => [
           s.name,
           ...(graded ? [s.grade == null ? "" : gradeLabel(s.grade)] : []),
           s.halaqas.map(where).join(", "),
+          teacherNamesOf(s),
           s.active ? "Yes" : "No",
           s.pin ?? "",
           s.parents.map((p) => p.name).join(", "),
@@ -1187,16 +1225,14 @@ export default function AdminStudentsPage() {
             {tr("Import from a spreadsheet")}
           </button>
         )}
-        {!isDemo && (
-          <button
-            type="button"
-            onClick={downloadList}
-            disabled={exporting}
-            className="btn btn-secondary flex-shrink-0 disabled:opacity-50"
-          >
-            {exporting ? tr("Getting them…") : tr("Download the list")}
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={downloadList}
+          disabled={exporting}
+          className="btn btn-secondary flex-shrink-0 disabled:opacity-50"
+        >
+          {exporting ? tr("Getting them…") : tr("Download the list")}
+        </button>
         <button
           type="button"
           onClick={() => { setShowForm((v) => !v); setShowImport(false); }}
