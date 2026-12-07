@@ -12,7 +12,8 @@ export interface RosterStudent {
   grade: number | null;
   active: boolean;
   pin: string | null;
-  halaqas: Array<{ name: string; grade: number | null; campusId: string | null }>;
+  /** `teacherId`: the teacher who has this child in a halaqa several teachers share. */
+  halaqas: Array<{ id?: string; name: string; grade: number | null; campusId: string | null; teacherId?: string | null }>;
   parents: Array<{ name: string; email: string }>;
 }
 
@@ -27,7 +28,7 @@ export async function allRows<T>(page: (from: number, to: number) => PromiseLike
 }
 
 export async function loadRoster(supabase: Db): Promise<RosterStudent[]> {
-  const [students, classes, enrolments, links, parents] = await Promise.all([
+  const [students, classes, enrolments, links, parents, assigned] = await Promise.all([
     allRows<{ id: string; full_name: string; grade: number | null; active: boolean; pin: string | null }>((a, b) =>
       supabase.from("students").select("id, full_name, grade, active, pin").order("full_name").range(a, b)
     ),
@@ -39,7 +40,19 @@ export async function loadRoster(supabase: Db): Promise<RosterStudent[]> {
     allRows<{ id: string; full_name: string; email: string | null }>((a, b) =>
       supabase.from("profiles").select("id, full_name, email").eq("role", "parent").range(a, b)
     ),
+    // Asked on its own: a database without the column answers with an error
+    // and no rows, which only means nobody is handed to one teacher yet.
+    allRows<{ class_id: string; student_id: string; teacher_id: string }>((a, b) =>
+      supabase
+        .from("class_enrollments")
+        .select("class_id, student_id, teacher_id")
+        .not("teacher_id", "is", null)
+        .order("class_id")
+        .order("student_id")
+        .range(a, b)
+    ),
   ]);
+  const assignedTo = new Map(assigned.map((r) => [`${r.class_id}:${r.student_id}`, r.teacher_id]));
   const classById = new Map(classes.map((c) => [c.id, c]));
   const parentById = new Map(parents.map((p) => [p.id, p]));
   return students.map((s) => ({
@@ -52,7 +65,7 @@ export async function loadRoster(supabase: Db): Promise<RosterStudent[]> {
       .filter((e) => e.student_id === s.id)
       .map((e) => classById.get(e.class_id))
       .filter((c): c is NonNullable<typeof c> => !!c)
-      .map((c) => ({ name: c.name, grade: c.grade ?? null, campusId: c.campus_id ?? null })),
+      .map((c) => ({ id: c.id, name: c.name, grade: c.grade ?? null, campusId: c.campus_id ?? null, teacherId: assignedTo.get(`${c.id}:${s.id}`) ?? null })),
     parents: links
       .filter((l) => l.student_id === s.id)
       .map((l) => parentById.get(l.parent_id))

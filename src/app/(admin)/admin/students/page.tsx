@@ -339,7 +339,9 @@ export default function AdminStudentsPage() {
     }
   };
 
-  // Who teaches this student: the teachers of each halaqa they are in.
+  // Who teaches this student. In a halaqa one teacher has, that teacher. In a
+  // halaqa several share, the one the child was handed to — or "Not assigned
+  // yet" while nobody has them.
   const teacherNamesOf = (rs: RosterStudent): string => {
     // The sample school never loads its teachers into this page, so it reads
     // them the way the Teachers page does.
@@ -349,14 +351,23 @@ export default function AdminStudentsPage() {
           readDemoStore<Record<string, TeacherOverride>>(DEMO_TEACHER_OVERRIDES_KEY, {})
         )
       : teachers;
+    const nameOf = (id: string) => people.find((t) => t.id === id)?.name;
     const names = new Set<string>();
     for (const rh of rs.halaqas) {
-      const h =
-        halaqas.find((x) => x.name === rh.name && (x.campusId ?? null) === (rh.campusId ?? null)) ?? halaqas.find((x) => x.name === rh.name);
+      // By id where we have it: two halaqas can share a name.
+      const h = (rh.id ? halaqas.find((x) => x.id === rh.id) : undefined) ??
+        halaqas.find((x) => x.name === rh.name && (x.campusId ?? null) === (rh.campusId ?? null)) ??
+        halaqas.find((x) => x.name === rh.name);
       if (!h) continue;
-      for (const id of teachersOf(h)) {
-        const n = people.find((t) => t.id === id)?.name;
-        if (n) names.add(n);
+      const ids = teachersOf(h);
+      if (ids.length > 1) {
+        const own = isDemo ? students.find((x) => x.id === rs.id)?.assignedTo : rh.teacherId;
+        names.add(own ? nameOf(own) ?? "A teacher" : "Not assigned yet");
+      } else {
+        for (const id of ids) {
+          const n = nameOf(id);
+          if (n) names.add(n);
+        }
       }
     }
     return [...names].join(", ");
